@@ -6,6 +6,15 @@ const SQUARE_TOKEN = process.env.SQUARE_TOKEN || "";
 const SQUARE_VERSION = process.env.SQUARE_VERSION || "2026-01-22";
 const SQUARE_BASE = "https://connect.squareup.com";
 
+// Square booking IDs (from your Square setup)
+const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
+const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
+const TEAM_MEMBER_ID = process.env.TEAM_MEMBER_ID || "TMEQTO3a4Q6cG_nz";
+
+// Office hours (9 AM - 5 PM)
+const OFFICE_START_HOUR = 9;
+const OFFICE_END_HOUR = 17;
+
 // ElevenLabs agent ID (update this after creating your Square agent)
 const ELEVENLABS_AGENT_ID = "agent_5301kh1jg29jfxv91j96hxm68tn2";
 
@@ -182,6 +191,64 @@ function readBody(req) {
   });
 }
 
+async function searchAvailability(date) {
+  // date is YYYY-MM-DD
+  // Build start/end times for the day (9 AM - 5 PM local time)
+  // Using ISO format with timezone offset
+  const startAt = `${date}T${String(OFFICE_START_HOUR).padStart(2, "0")}:00:00-05:00`;
+  const endAt = `${date}T${String(OFFICE_END_HOUR).padStart(2, "0")}:00:00-05:00`;
+
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings/availability/search`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      query: {
+        filter: {
+          location_id: LOCATION_ID,
+          start_at_range: {
+            start_at: startAt,
+            end_at: endAt,
+          },
+          segment_filters: [
+            {
+              service_variation_id: SERVICE_VARIATION_ID,
+              team_member_id_filter: { any: [TEAM_MEMBER_ID] },
+            },
+          ],
+        },
+      },
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  // Extract available slots from Square response
+  // Square returns: { availabilities: [{ start_at: "2026-02-10T09:00:00Z", ... }, ...] }
+  const availabilities = Array.isArray(data.availabilities) ? data.availabilities : [];
+  
+  // Convert to HH:MM format (extract hour:minute from ISO timestamp)
+  const availableSlots = availabilities.map((slot) => {
+    const dt = new Date(slot.start_at);
+    // Get hours and minutes in local time
+    const hours = dt.getHours().toString().padStart(2, "0");
+    const minutes = dt.getMinutes().toString().padStart(2, "0");
+    return `${hours}:${minutes}`;
+  });
+
+  // Sort slots chronologically
+  availableSlots.sort();
+
+  return { ok: true, available_slots: availableSlots };
+}
+
 function sendHtml(res, html) {
   res.writeHead(200, { "Content-Type": "text/html" });
   res.end(html);
@@ -201,12 +268,59 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Get current date (for resolving "today", "tomorrow", etc.)
-    if (req.method === "GET" && url.pathname === "/api/agent/get-current-date") {
+    if (req.method === "GET" && url.pathname === "/api/agent/current-date") {
       const now = new Date();
       const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
       const today = now.toISOString().split("T")[0]; // YYYY-MM-DD
       const dayOfWeek = days[now.getDay()];
       return sendJson(res, 200, { today, dayOfWeek });
+    }
+
+    // Get available slots for a day
+    if (req.method === "GET" && url.pathname === "/api/agent/get-day-slots") {
+      const date = (url.searchParams.get("date") || "").trim();
+
+      // Validate date format
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_date",
+          error: "Missing or invalid date. Use YYYY-MM-DD format.",
+        });
+      }
+
+      // Check for weekend
+      const [year, month, day] = date.split("-").map(Number);
+      const dateObj = new Date(year, month - 1, day);
+      const dayOfWeek = dateObj.getDay();
+      const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+      if (dayOfWeek === 0 || dayOfWeek === 6) {
+        return sendJson(res, 200, {
+          date,
+          day_of_week: days[dayOfWeek],
+          office_closed: true,
+          message: "Office is closed on weekends",
+          available_slots: [],
+          booked_slots: [],
+        });
+      }
+
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token" });
+      }
+
+      const result = await searchAvailability(date);
+      if (!result.ok) {
+        return sendJson(res, 502, result);
+      }
+
+      return sendJson(res, 200, {
+        date,
+        office_hours: `${String(OFFICE_START_HOUR).padStart(2, "0")}:00-${String(OFFICE_END_HOUR).padStart(2, "0")}:00`,
+        available_slots: result.available_slots,
+        booked_slots: [], // Square doesn't return booked slots directly, just available ones
+      });
     }
 
     if (req.method === "GET" && url.pathname === "/api/agent/search-patient") {
