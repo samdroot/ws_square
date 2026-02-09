@@ -200,6 +200,15 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    // Get current date (for resolving "today", "tomorrow", etc.)
+    if (req.method === "GET" && url.pathname === "/api/agent/get-current-date") {
+      const now = new Date();
+      const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+      const today = now.toISOString().split("T")[0]; // YYYY-MM-DD
+      const dayOfWeek = days[now.getDay()];
+      return sendJson(res, 200, { today, dayOfWeek });
+    }
+
     if (req.method === "GET" && url.pathname === "/api/agent/search-patient") {
       const query = (url.searchParams.get("query") || "").trim();
 
