@@ -9,6 +9,7 @@ const SQUARE_BASE = "https://connect.squareup.com";
 // Square booking IDs (from your Square setup)
 const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
 const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
+const SERVICE_VARIATION_VERSION = Number(process.env.SERVICE_VARIATION_VERSION || "1770508501287");
 const TEAM_MEMBER_ID = process.env.TEAM_MEMBER_ID || "TMEQTO3a4Q6cG_nz";
 
 // Office hours (9 AM - 5 PM)
@@ -249,6 +250,51 @@ async function searchAvailability(date) {
   return { ok: true, available_slots: availableSlots };
 }
 
+async function createBooking({ patient_id, date, time }) {
+  // Convert date (YYYY-MM-DD) and time (HH:MM) to ISO timestamp with timezone
+  // Using EST timezone (-05:00)
+  const startAt = `${date}T${time}:00-05:00`;
+
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      booking: {
+        location_id: LOCATION_ID,
+        start_at: startAt,
+        customer_id: patient_id,
+        appointment_segments: [
+          {
+            team_member_id: TEAM_MEMBER_ID,
+            service_variation_id: SERVICE_VARIATION_ID,
+            service_variation_version: SERVICE_VARIATION_VERSION,
+          },
+        ],
+      },
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  const booking = data.booking;
+  return {
+    ok: true,
+    appointment: {
+      id: booking.id,
+      date,
+      time,
+    },
+  };
+}
+
 function sendHtml(res, html) {
   res.writeHead(200, { "Content-Type": "text/html" });
   res.end(html);
@@ -364,6 +410,53 @@ const server = http.createServer(async (req, res) => {
       }
 
       const result = await createCustomer({ first_name, last_name, phone, date_of_birth, email });
+      const status = result.ok ? 201 : 502;
+      return sendJson(res, status, result);
+    }
+
+    // Book appointment
+    if (req.method === "POST" && url.pathname === "/api/agent/book-appointment") {
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token" });
+      }
+
+      let body;
+      try {
+        body = await readBody(req);
+      } catch {
+        return sendJson(res, 400, { ok: false, reason: "invalid_json" });
+      }
+
+      const { patient_id, date, time } = body;
+
+      // Validate required fields
+      if (!patient_id || !date || !time) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "missing_fields",
+          error: "Missing required fields: patient_id, date, time",
+        });
+      }
+
+      // Validate date format (YYYY-MM-DD)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_date",
+          error: "Invalid date format. Use YYYY-MM-DD.",
+        });
+      }
+
+      // Validate time format (HH:MM)
+      if (!/^\d{2}:\d{2}$/.test(time)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_time",
+          error: "Invalid time format. Use HH:MM.",
+        });
+      }
+
+      const result = await createBooking({ patient_id, date, time });
       const status = result.ok ? 201 : 502;
       return sendJson(res, status, result);
     }
