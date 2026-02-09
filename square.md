@@ -186,6 +186,28 @@ curl -s "$BASE/v2/customers" \
     "phone_number": "+13105551234"
   }'
 
+curl -s https://connect.squareup.com/v2/customers \
+  -X POST \
+  -H "Authorization: Bearer $SQUARE_TOKEN" \
+  -H "Square-Version: 2026-01-22" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "given_name": "Alex",
+    "family_name": "Smith",
+    "email_address": "alex@example.com",
+    "phone_number": "+14155550123",
+    "birthday": "1990-04-15",
+    "address": {
+      "address_line_1": "123 Main St",
+      "locality": "Boston",
+      "administrative_district_level_1": "MA",
+      "postal_code": "02110",
+      "country": "US"
+    },
+    "note": "VIP customer"
+  }'
+
+
 CUSTOMER_ID = X24GEXBRFNGGM0R14DRCV65YF0
 export CUSTOMER_ID="X24GEXBRFNGGM0R14DRCV65YF0"
 
