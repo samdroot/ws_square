@@ -46,7 +46,7 @@ const HTML_PAGE = `<!DOCTYPE html>
         <h1>Square Booking Assistant</h1>
         <p>Click the widget in the bottom-right corner to start a conversation.</p>
         <div class="hint">
-            Phase 0 Test: Patient search by last 4 digits of phone
+            Phase 0 Test: Patient search by phone (last 4 digits or full number)
         </div>
     </div>
     <elevenlabs-convai agent-id="${ELEVENLABS_AGENT_ID}"></elevenlabs-convai>
@@ -66,11 +66,16 @@ function toDigits(value) {
   return String(value || "").replace(/\D/g, "");
 }
 
-function isLastFour(value) {
-  return /^\d{4}$/.test(value);
+function isValidPhoneQuery(value) {
+  // Accept 4+ digits (last-4, partial, or full phone)
+  const digits = toDigits(value);
+  return digits.length >= 4;
 }
 
-async function searchCustomersByLast4(last4) {
+async function searchCustomersByPhone(phoneQuery) {
+  // Normalize to digits only
+  const digits = toDigits(phoneQuery);
+  
   const response = await fetch(`${SQUARE_BASE}/v2/customers/search`, {
     method: "POST",
     headers: {
@@ -81,7 +86,7 @@ async function searchCustomersByLast4(last4) {
     body: JSON.stringify({
       query: {
         filter: {
-          phone_number: { fuzzy: last4 },
+          phone_number: { fuzzy: digits },
         },
       },
       limit: 10,
@@ -95,10 +100,16 @@ async function searchCustomersByLast4(last4) {
   }
 
   const customers = Array.isArray(data.customers) ? data.customers : [];
+  
+  // Filter results: phone must end with or contain the query digits
   const matches = customers
     .filter((customer) => {
       const phoneDigits = toDigits(customer.phone_number);
-      return phoneDigits.endsWith(last4);
+      // For short queries (4-6 digits), match ending; for longer queries, match contains
+      if (digits.length <= 6) {
+        return phoneDigits.endsWith(digits);
+      }
+      return phoneDigits.includes(digits);
     })
     .map((customer) => ({
       id: customer.id,
@@ -109,7 +120,7 @@ async function searchCustomersByLast4(last4) {
     }));
 
   if (matches.length === 0) {
-    return { ok: false, reason: "not_found", attempted: last4, patients: [] };
+    return { ok: false, reason: "not_found", attempted: phoneQuery, patients: [] };
   }
 
   return { ok: true, patients: matches };
@@ -136,15 +147,15 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/agent/search-patient") {
       const query = (url.searchParams.get("query") || "").trim();
 
-      if (!isLastFour(query)) {
-        return sendJson(res, 400, { ok: false, reason: "invalid_input" });
+      if (!isValidPhoneQuery(query)) {
+        return sendJson(res, 400, { ok: false, reason: "invalid_input", hint: "Need at least 4 digits" });
       }
 
       if (!SQUARE_TOKEN) {
         return sendJson(res, 500, { ok: false, reason: "missing_token" });
       }
 
-      const result = await searchCustomersByLast4(query);
+      const result = await searchCustomersByPhone(query);
       const status = result.ok ? 200 : result.reason === "not_found" ? 200 : 502;
       return sendJson(res, status, result);
     }
