@@ -6,6 +6,54 @@ const SQUARE_TOKEN = process.env.SQUARE_TOKEN || "";
 const SQUARE_VERSION = process.env.SQUARE_VERSION || "2026-01-22";
 const SQUARE_BASE = "https://connect.squareup.com";
 
+// ElevenLabs agent ID (update this after creating your Square agent)
+const ELEVENLABS_AGENT_ID = "agent_5301kh1jg29jfxv91j96hxm68tn2";
+
+const HTML_PAGE = `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Square Booking Assistant</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #ffffff;
+            padding: 2rem;
+        }
+        .container { text-align: center; max-width: 600px; }
+        h1 { font-size: 2.5rem; font-weight: 600; margin-bottom: 1rem; }
+        p { font-size: 1.125rem; color: #a0aec0; line-height: 1.6; }
+        .hint {
+            margin-top: 2rem;
+            padding: 1rem 1.5rem;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            font-size: 0.875rem;
+            color: #cbd5e0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Square Booking Assistant</h1>
+        <p>Click the widget in the bottom-right corner to start a conversation.</p>
+        <div class="hint">
+            Phase 0 Test: Patient search by last 4 digits of phone
+        </div>
+    </div>
+    <elevenlabs-convai agent-id="${ELEVENLABS_AGENT_ID}"></elevenlabs-convai>
+    <script src="https://unpkg.com/@elevenlabs/convai-widget-embed" async type="text/javascript"></script>
+</body>
+</html>`;
+
 function sendJson(res, status, body) {
   res.writeHead(status, {
     "Content-Type": "application/json",
@@ -67,9 +115,19 @@ async function searchCustomersByLast4(last4) {
   return { ok: true, patients: matches };
 }
 
+function sendHtml(res, html) {
+  res.writeHead(200, { "Content-Type": "text/html" });
+  res.end(html);
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
+
+    // Serve the test page at root
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+      return sendHtml(res, HTML_PAGE);
+    }
 
     if (req.method === "GET" && url.pathname === "/health") {
       return sendJson(res, 200, { ok: true });
