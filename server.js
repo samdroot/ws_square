@@ -374,6 +374,40 @@ async function cancelBooking(booking_id) {
   };
 }
 
+async function rescheduleBooking({ booking_id, date, time }) {
+  // Convert date (YYYY-MM-DD) and time (HH:MM) to ISO timestamp with timezone
+  const startAt = `${date}T${time}:00-05:00`;
+
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings/${booking_id}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      booking: {
+        start_at: startAt,
+      },
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  return {
+    ok: true,
+    appointment: {
+      id: data.booking?.id || booking_id,
+      date,
+      time,
+    },
+  };
+}
+
 function sendHtml(res, html) {
   res.writeHead(200, { "Content-Type": "text/html" });
   res.end(html);
@@ -622,6 +656,53 @@ const server = http.createServer(async (req, res) => {
       }
 
       const result = await cancelBooking(booking_id);
+      const status = result.ok ? 200 : 502;
+      return sendJson(res, status, result);
+    }
+
+    // Reschedule booking
+    if (req.method === "POST" && url.pathname === "/api/agent/reschedule-booking") {
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token" });
+      }
+
+      let body;
+      try {
+        body = await readBody(req);
+      } catch {
+        return sendJson(res, 400, { ok: false, reason: "invalid_json" });
+      }
+
+      const { booking_id, date, time } = body;
+
+      // Validate required fields
+      if (!booking_id || !date || !time) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "missing_fields",
+          error: "Missing required fields: booking_id, date, time",
+        });
+      }
+
+      // Validate date format (YYYY-MM-DD)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_date",
+          error: "Invalid date format. Use YYYY-MM-DD.",
+        });
+      }
+
+      // Validate time format (HH:MM)
+      if (!/^\d{2}:\d{2}$/.test(time)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_time",
+          error: "Invalid time format. Use HH:MM.",
+        });
+      }
+
+      const result = await rescheduleBooking({ booking_id, date, time });
       const status = result.ok ? 200 : 502;
       return sendJson(res, status, result);
     }
