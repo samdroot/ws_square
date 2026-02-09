@@ -295,6 +295,61 @@ async function createBooking({ patient_id, date, time }) {
   };
 }
 
+async function listCustomerBookings({ patient_id, start_date, end_date }) {
+  // Build query params
+  const params = new URLSearchParams();
+  params.set("customer_id", patient_id);
+  
+  // Convert dates to RFC 3339 timestamps with timezone
+  if (start_date) {
+    params.set("start_at_min", `${start_date}T00:00:00-05:00`);
+  }
+  if (end_date) {
+    params.set("start_at_max", `${end_date}T23:59:59-05:00`);
+  }
+
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings?${params.toString()}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  const bookings = Array.isArray(data.bookings) ? data.bookings : [];
+  
+  // Filter out cancelled bookings and transform to simple format
+  const activeBookings = bookings
+    .filter((b) => b.status !== "CANCELLED_BY_SELLER" && b.status !== "CANCELLED_BY_CUSTOMER")
+    .map((b) => {
+      const dt = new Date(b.start_at);
+      const date = dt.toISOString().split("T")[0];
+      const hours = dt.getHours().toString().padStart(2, "0");
+      const minutes = dt.getMinutes().toString().padStart(2, "0");
+      return {
+        id: b.id,
+        date,
+        time: `${hours}:${minutes}`,
+        status: b.status,
+      };
+    })
+    // Sort by date/time
+    .sort((a, b) => {
+      const dtA = new Date(`${a.date}T${a.time}`);
+      const dtB = new Date(`${b.date}T${b.time}`);
+      return dtA - dtB;
+    });
+
+  return { ok: true, bookings: activeBookings };
+}
+
 function sendHtml(res, html) {
   res.writeHead(200, { "Content-Type": "text/html" });
   res.end(html);
@@ -366,6 +421,68 @@ const server = http.createServer(async (req, res) => {
         office_hours: `${String(OFFICE_START_HOUR).padStart(2, "0")}:00-${String(OFFICE_END_HOUR).padStart(2, "0")}:00`,
         available_slots: result.available_slots,
         booked_slots: [], // Square doesn't return booked slots directly, just available ones
+      });
+    }
+
+    // Get customer bookings (for cancel/reschedule flows)
+    if (req.method === "GET" && url.pathname === "/api/agent/get-customer-bookings") {
+      const patient_id = (url.searchParams.get("patient_id") || "").trim();
+      const start_date = (url.searchParams.get("start_date") || "").trim();
+      const end_date = (url.searchParams.get("end_date") || "").trim();
+
+      if (!patient_id) {
+        return sendJson(res, 400, { ok: false, reason: "missing_patient_id" });
+      }
+
+      // Validate date formats if provided
+      const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+      if (start_date && !dateRegex.test(start_date)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_date",
+          error: "Invalid start_date format. Use YYYY-MM-DD.",
+        });
+      }
+      if (end_date && !dateRegex.test(end_date)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_date",
+          error: "Invalid end_date format. Use YYYY-MM-DD.",
+        });
+      }
+
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token" });
+      }
+
+      // Only validate 31-day range if BOTH dates are provided
+      if (start_date && end_date) {
+        const startMs = new Date(start_date).getTime();
+        const endMs = new Date(end_date).getTime();
+        const daysDiff = (endMs - startMs) / (24 * 60 * 60 * 1000);
+        if (daysDiff > 31) {
+          return sendJson(res, 400, {
+            ok: false,
+            reason: "date_range_too_long",
+            error: "Date range cannot exceed 31 days when both dates are specified.",
+          });
+        }
+      }
+
+      const result = await listCustomerBookings({
+        patient_id,
+        start_date: start_date || null,
+        end_date: end_date || null,
+      });
+
+      if (!result.ok) {
+        return sendJson(res, 502, result);
+      }
+
+      return sendJson(res, 200, {
+        ok: true,
+        patient_id,
+        bookings: result.bookings,
       });
     }
 
