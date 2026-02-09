@@ -350,6 +350,30 @@ async function listCustomerBookings({ patient_id, start_date, end_date }) {
   return { ok: true, bookings: activeBookings };
 }
 
+async function cancelBooking(booking_id) {
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings/${booking_id}/cancel`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  return {
+    ok: true,
+    cancelled_booking: {
+      id: data.booking?.id || booking_id,
+    },
+  };
+}
+
 function sendHtml(res, html) {
   res.writeHead(200, { "Content-Type": "text/html" });
   res.end(html);
@@ -575,6 +599,30 @@ const server = http.createServer(async (req, res) => {
 
       const result = await createBooking({ patient_id, date, time });
       const status = result.ok ? 201 : 502;
+      return sendJson(res, status, result);
+    }
+
+    // Cancel booking
+    if (req.method === "POST" && url.pathname === "/api/agent/cancel-booking") {
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token" });
+      }
+
+      let body;
+      try {
+        body = await readBody(req);
+      } catch {
+        return sendJson(res, 400, { ok: false, reason: "invalid_json" });
+      }
+
+      const { booking_id } = body;
+
+      if (!booking_id) {
+        return sendJson(res, 400, { ok: false, reason: "missing_booking_id" });
+      }
+
+      const result = await cancelBooking(booking_id);
+      const status = result.ok ? 200 : 502;
       return sendJson(res, status, result);
     }
 
