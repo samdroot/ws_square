@@ -126,6 +126,62 @@ async function searchCustomersByPhone(phoneQuery) {
   return { ok: true, patients: matches };
 }
 
+async function createCustomer({ first_name, last_name, phone, date_of_birth, email }) {
+  const customerData = {
+    given_name: first_name.trim(),
+    family_name: last_name.trim(),
+    phone_number: phone.trim(),
+  };
+
+  // Optional fields
+  if (date_of_birth) customerData.birthday = date_of_birth;
+  if (email) customerData.email_address = email.trim();
+
+  const response = await fetch(`${SQUARE_BASE}/v2/customers`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(customerData),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  const customer = data.customer;
+  return {
+    ok: true,
+    patient: {
+      id: customer.id,
+      name: `${customer.given_name || ""} ${customer.family_name || ""}`.trim(),
+      first_name: customer.given_name || "",
+      last_name: customer.family_name || "",
+      phone: customer.phone_number || "",
+      date_of_birth: customer.birthday || null,
+    },
+  };
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(data || "{}"));
+      } catch {
+        reject(new Error("Invalid JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
 function sendHtml(res, html) {
   res.writeHead(200, { "Content-Type": "text/html" });
   res.end(html);
@@ -157,6 +213,35 @@ const server = http.createServer(async (req, res) => {
 
       const result = await searchCustomersByPhone(query);
       const status = result.ok ? 200 : result.reason === "not_found" ? 200 : 502;
+      return sendJson(res, status, result);
+    }
+
+    // Create patient (customer)
+    if (req.method === "POST" && url.pathname === "/api/agent/create-patient") {
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token" });
+      }
+
+      let body;
+      try {
+        body = await readBody(req);
+      } catch {
+        return sendJson(res, 400, { ok: false, reason: "invalid_json" });
+      }
+
+      const { first_name, last_name, phone, date_of_birth, email } = body;
+
+      // Validate required fields (matching dental app contract)
+      if (!first_name || !last_name || !phone) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "missing_fields",
+          error: "Missing required fields: first_name, last_name, phone",
+        });
+      }
+
+      const result = await createCustomer({ first_name, last_name, phone, date_of_birth, email });
+      const status = result.ok ? 201 : 502;
       return sendJson(res, status, result);
     }
 
