@@ -1,7 +1,7 @@
 {
     "type": "webhook",
     "name": "getCustomerBookings",
-    "description": "Retrieves a customer's bookings. Use patient_id from searchPatient. For upcoming appointments, set start_date to today. For past appointments, set end_date to today. If both dates are provided, range cannot exceed 31 days.",
+    "description": "Retrieves a customer's bookings. Use customer_id from searchCustomer. For upcoming appointments, set start_date to today. For past appointments, set end_date to today. If both dates are provided, range cannot exceed 31 days.",
     "disable_interruptions": false,
     "force_pre_tool_speech": "auto",
     "tool_call_sound": null,
@@ -9,14 +9,14 @@
     "tool_error_handling_mode": "auto",
     "execution_mode": "immediate",
     "api_schema": {
-      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/get-customer-bookings?patient_id={patient_id}&start_date={start_date}&end_date={end_date}",
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/get-customer-bookings?customer_id={customer_id}&start_date={start_date}&end_date={end_date}",
       "method": "GET",
       "path_params_schema": [
         {
-          "id": "patient_id",
+          "id": "customer_id",
           "type": "string",
           "value_type": "llm_prompt",
-          "description": "The Square customer ID from searchPatient result",
+          "description": "The Square customer ID from searchCustomer result",
           "dynamic_variable": "",
           "constant_value": "",
           "enum": null,

@@ -1,0 +1,37 @@
+{
+    "type": "webhook",
+    "name": "searchCustomer",
+    "description": "Search for a customer by name, phone number, or last 4 digits of phone number. Returns matching customer records. Call this to look up existing customers before booking.",
+    "disable_interruptions": false,
+    "force_pre_tool_speech": "auto",
+    "tool_call_sound": null,
+    "tool_call_sound_behavior": "auto",
+    "tool_error_handling_mode": "auto",
+    "execution_mode": "immediate",
+    "api_schema": {
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/search-patient?query={query}",
+      "method": "GET",
+      "path_params_schema": [
+        {
+          "id": "query",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "The search term — a customer's name (e.g., \"Sahba Pedram\"), phone number (e.g., \"310-555-1234\"), or last 4 digits of phone (e.g., \"1234\").\n",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        }
+      ],
+      "query_params_schema": [],
+      "request_body_schema": null,
+      "request_headers": [],
+      "auth_connection": null
+    },
+    "assignments": [],
+    "response_timeout_secs": 20,
+    "dynamic_variables": {
+      "dynamic_variable_placeholders": {}
+    }
+  }

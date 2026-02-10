@@ -1,7 +1,7 @@
 {
     "type": "webhook",
     "name": "bookAppointment",
-    "description": "Book an appointment for a patient. Call this after confirming the date and time with the caller. Requires the patient_id from a previous searchPatient or createPatient result.",
+    "description": "Book an appointment for a customer. Call this after confirming the date and time with the caller. Requires the customer_id from a previous searchCustomer or createCustomer result.",
     "disable_interruptions": false,
     "force_pre_tool_speech": "auto",
     "tool_call_sound": null,
@@ -16,13 +16,13 @@
       "request_body_schema": {
         "id": "body",
         "type": "object",
-        "description": "Extract the patient ID (from a previous searchPatient or createPatient result), the appointment date in YYYY-MM-DD format, and the time in 24-hour HH:MM format from the conversation. Only call this after the caller has confirmed the booking.",
+        "description": "Extract the customer ID (from a previous searchCustomer or createCustomer result), the appointment date in YYYY-MM-DD format, and the time in 24-hour HH:MM format from the conversation. Only call this after the caller has confirmed the booking.",
         "properties": [
           {
-            "id": "patient_id",
+            "id": "customer_id",
             "type": "string",
             "value_type": "llm_prompt",
-            "description": "The patient's ID from a previous searchPatient or createPatient result (UUID format).",
+            "description": "The customer's ID from a previous searchCustomer or createCustomer result (UUID format).",
             "dynamic_variable": "",
             "constant_value": "",
             "enum": null,
