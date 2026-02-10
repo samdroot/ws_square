@@ -1,0 +1,37 @@
+{
+    "type": "webhook",
+    "name": "getDaySlots",
+    "description": "\"Get all available appointment slots for a specific day. Call this after the caller provides a date to know which times are open.\"",
+    "disable_interruptions": false,
+    "force_pre_tool_speech": "auto",
+    "tool_call_sound": null,
+    "tool_call_sound_behavior": "auto",
+    "tool_error_handling_mode": "auto",
+    "execution_mode": "immediate",
+    "api_schema": {
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/get-day-slots?date={date}",
+      "method": "GET",
+      "path_params_schema": [
+        {
+          "id": "date",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "\"The date to check availability for, in YYYY-MM-DD format\"",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        }
+      ],
+      "query_params_schema": [],
+      "request_body_schema": null,
+      "request_headers": [],
+      "auth_connection": null
+    },
+    "assignments": [],
+    "response_timeout_secs": 20,
+    "dynamic_variables": {
+      "dynamic_variable_placeholders": {}
+    }
+  }

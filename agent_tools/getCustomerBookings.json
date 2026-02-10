@@ -1,0 +1,59 @@
+{
+    "type": "webhook",
+    "name": "getCustomerBookings",
+    "description": "Retrieves a customer's bookings. Use patient_id from searchPatient. For upcoming appointments, set start_date to today. For past appointments, set end_date to today. If both dates are provided, range cannot exceed 31 days.",
+    "disable_interruptions": false,
+    "force_pre_tool_speech": "auto",
+    "tool_call_sound": null,
+    "tool_call_sound_behavior": "auto",
+    "tool_error_handling_mode": "auto",
+    "execution_mode": "immediate",
+    "api_schema": {
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/get-customer-bookings?patient_id={patient_id}&start_date={start_date}&end_date={end_date}",
+      "method": "GET",
+      "path_params_schema": [
+        {
+          "id": "patient_id",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "The Square customer ID from searchPatient result",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        },
+        {
+          "id": "start_date",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Start date in YYYY-MM-DD format. Set to today for upcoming bookings.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        },
+        {
+          "id": "end_date",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "End date in YYYY-MM-DD format. Set to today for past bookings.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        }
+      ],
+      "query_params_schema": [],
+      "request_body_schema": null,
+      "request_headers": [],
+      "auth_connection": null
+    },
+    "assignments": [],
+    "response_timeout_secs": 20,
+    "dynamic_variables": {
+      "dynamic_variable_placeholders": {}
+    }
+  }

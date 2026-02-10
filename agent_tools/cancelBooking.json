@@ -1,0 +1,44 @@
+{
+    "type": "webhook",
+    "name": "cancelBooking",
+    "description": "Cancel an existing appointment. Call this after the customer confirms they want to cancel. Requires the booking_id from getCustomerBookings.",
+    "disable_interruptions": false,
+    "force_pre_tool_speech": "auto",
+    "tool_call_sound": null,
+    "tool_call_sound_behavior": "auto",
+    "tool_error_handling_mode": "auto",
+    "execution_mode": "immediate",
+    "api_schema": {
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/cancel-booking",
+      "method": "POST",
+      "path_params_schema": [],
+      "query_params_schema": [],
+      "request_body_schema": {
+        "id": "body",
+        "type": "object",
+        "description": "Extract the booking ID from the conversation. The booking_id should have been obtained from a previous call to getCustomerBookings. Only call this after the caller confirms they want to cancel.\n",
+        "properties": [
+          {
+            "id": "booking_id",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The unique booking ID to cancel (obtained from getCustomerBookings results).",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": true
+          }
+        ],
+        "required": false,
+        "value_type": "llm_prompt"
+      },
+      "request_headers": [],
+      "auth_connection": null
+    },
+    "assignments": [],
+    "response_timeout_secs": 20,
+    "dynamic_variables": {
+      "dynamic_variable_placeholders": {}
+    }
+  }

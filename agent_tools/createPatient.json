@@ -1,0 +1,99 @@
+{
+    "type": "webhook",
+    "name": "createPatient",
+    "description": "Register a new patient in the system. Call this only after collecting and confirming all required info (first name, last name, phone) with the caller.",
+    "disable_interruptions": false,
+    "force_pre_tool_speech": "auto",
+    "tool_call_sound": null,
+    "tool_call_sound_behavior": "auto",
+    "tool_error_handling_mode": "auto",
+    "execution_mode": "immediate",
+    "api_schema": {
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/create-patient",
+      "method": "POST",
+      "path_params_schema": [],
+      "query_params_schema": [],
+      "request_body_schema": {
+        "id": "body",
+        "type": "object",
+        "description": "Extract the new patient's personal information from the conversation. Required: first name, last name, and phone number. Optional: date of birth (YYYY-MM-DD), email, and gender. Only call this after summarizing the info back to the caller and receiving confirmation.",
+        "properties": [
+          {
+            "id": "first_name",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The patient's first name.",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": true
+          },
+          {
+            "id": "last_name",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The patient's last name.",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": true
+          },
+          {
+            "id": "phone",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The patient's phone number (e.g., \"310-555-1234\").",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": true
+          },
+          {
+            "id": "date_of_birth",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The patient's date of birth in YYYY-MM-DD format (e.g., \"1990-05-15\").",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": false
+          },
+          {
+            "id": "email",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The patient's email address.",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": false
+          },
+          {
+            "id": "gender",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The patient's gender (e.g., \"male\", \"female\", \"other\").",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": false
+          }
+        ],
+        "required": false,
+        "value_type": "llm_prompt"
+      },
+      "request_headers": [],
+      "auth_connection": null
+    },
+    "assignments": [],
+    "response_timeout_secs": 20,
+    "dynamic_variables": {
+      "dynamic_variable_placeholders": {}
+    }
+  }

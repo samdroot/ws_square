@@ -1,0 +1,25 @@
+{
+    "type": "webhook",
+    "name": "getCurrentDate",
+    "description": "Get today's date and day of week. Call this at the start of scheduling to resolve relative dates like \"today\", \"tomorrow\", or \"next Monday\".",
+    "disable_interruptions": false,
+    "force_pre_tool_speech": "auto",
+    "tool_call_sound": null,
+    "tool_call_sound_behavior": "auto",
+    "tool_error_handling_mode": "auto",
+    "execution_mode": "immediate",
+    "api_schema": {
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/current-date",
+      "method": "GET",
+      "path_params_schema": [],
+      "query_params_schema": [],
+      "request_body_schema": null,
+      "request_headers": [],
+      "auth_connection": null
+    },
+    "assignments": [],
+    "response_timeout_secs": 20,
+    "dynamic_variables": {
+      "dynamic_variable_placeholders": {}
+    }
+  }
