@@ -130,10 +130,10 @@ async function searchCustomersByPhone(phoneQuery) {
     }));
 
   if (matches.length === 0) {
-    return { ok: false, reason: "not_found", attempted: phoneQuery, patients: [] };
+    return { ok: false, reason: "not_found", attempted: phoneQuery, customers: [] };
   }
 
-  return { ok: true, patients: matches };
+  return { ok: true, customers: matches };
 }
 
 async function createCustomer({ first_name, last_name, phone, date_of_birth, email }) {
@@ -166,7 +166,7 @@ async function createCustomer({ first_name, last_name, phone, date_of_birth, ema
   const customer = data.customer;
   return {
     ok: true,
-    patient: {
+    customer: {
       id: customer.id,
       name: `${customer.given_name || ""} ${customer.family_name || ""}`.trim(),
       first_name: customer.given_name || "",
@@ -250,7 +250,7 @@ async function searchAvailability(date) {
   return { ok: true, available_slots: availableSlots };
 }
 
-async function createBooking({ patient_id, date, time }) {
+async function createBooking({ customer_id, date, time }) {
   // Convert date (YYYY-MM-DD) and time (HH:MM) to ISO timestamp with timezone
   // Using EST timezone (-05:00)
   const startAt = `${date}T${time}:00-05:00`;
@@ -266,7 +266,7 @@ async function createBooking({ patient_id, date, time }) {
       booking: {
         location_id: LOCATION_ID,
         start_at: startAt,
-        customer_id: patient_id,
+        customer_id: customer_id,
         appointment_segments: [
           {
             team_member_id: TEAM_MEMBER_ID,
@@ -295,10 +295,10 @@ async function createBooking({ patient_id, date, time }) {
   };
 }
 
-async function listCustomerBookings({ patient_id, start_date, end_date }) {
+async function listCustomerBookings({ customer_id, start_date, end_date }) {
   // Build query params
   const params = new URLSearchParams();
-  params.set("customer_id", patient_id);
+  params.set("customer_id", customer_id);
   
   // Convert dates to RFC 3339 timestamps with timezone
   if (start_date) {
@@ -484,12 +484,12 @@ const server = http.createServer(async (req, res) => {
 
     // Get customer bookings (for cancel/reschedule flows)
     if (req.method === "GET" && url.pathname === "/api/agent/get-customer-bookings") {
-      const patient_id = (url.searchParams.get("patient_id") || "").trim();
+      const customer_id = (url.searchParams.get("customer_id") || "").trim();
       const start_date = (url.searchParams.get("start_date") || "").trim();
       const end_date = (url.searchParams.get("end_date") || "").trim();
 
-      if (!patient_id) {
-        return sendJson(res, 400, { ok: false, reason: "missing_patient_id" });
+      if (!customer_id) {
+        return sendJson(res, 400, { ok: false, reason: "missing_customer_id" });
       }
 
       // Validate date formats if provided
@@ -528,7 +528,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const result = await listCustomerBookings({
-        patient_id,
+        customer_id,
         start_date: start_date || null,
         end_date: end_date || null,
       });
@@ -539,7 +539,7 @@ const server = http.createServer(async (req, res) => {
 
       return sendJson(res, 200, {
         ok: true,
-        patient_id,
+        customer_id,
         bookings: result.bookings,
       });
     }
@@ -560,7 +560,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, status, result);
     }
 
-    // Create patient (customer)
+    // Create customer
     if (req.method === "POST" && url.pathname === "/api/agent/create-patient") {
       if (!SQUARE_TOKEN) {
         return sendJson(res, 500, { ok: false, reason: "missing_token" });
@@ -602,14 +602,14 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, reason: "invalid_json" });
       }
 
-      const { patient_id, date, time } = body;
+      const { customer_id, date, time } = body;
 
       // Validate required fields
-      if (!patient_id || !date || !time) {
+      if (!customer_id || !date || !time) {
         return sendJson(res, 400, {
           ok: false,
           reason: "missing_fields",
-          error: "Missing required fields: patient_id, date, time",
+          error: "Missing required fields: customer_id, date, time",
         });
       }
 
@@ -631,7 +631,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const result = await createBooking({ patient_id, date, time });
+      const result = await createBooking({ customer_id, date, time });
       const status = result.ok ? 201 : 502;
       return sendJson(res, status, result);
     }
