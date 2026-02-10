@@ -12,9 +12,9 @@ const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYM
 const SERVICE_VARIATION_VERSION = Number(process.env.SERVICE_VARIATION_VERSION || "1770508501287");
 const TEAM_MEMBER_ID = process.env.TEAM_MEMBER_ID || "TMEQTO3a4Q6cG_nz";
 
-// Office hours (9 AM - 5 PM)
-const OFFICE_START_HOUR = 9;
-const OFFICE_END_HOUR = 17;
+// Search window covers full day — Square returns only slots within configured business hours
+const OFFICE_START_HOUR = 0;
+const OFFICE_END_HOUR = 23;
 
 // ElevenLabs agent ID (update this after creating your Square agent)
 const ELEVENLABS_AGENT_ID = "agent_5301kh1jg29jfxv91j96hxm68tn2";
@@ -448,23 +448,6 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // Check for weekend
-      const [year, month, day] = date.split("-").map(Number);
-      const dateObj = new Date(year, month - 1, day);
-      const dayOfWeek = dateObj.getDay();
-      const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-      if (dayOfWeek === 0 || dayOfWeek === 6) {
-        return sendJson(res, 200, {
-          date,
-          day_of_week: days[dayOfWeek],
-          office_closed: true,
-          message: "Office is closed on weekends",
-          available_slots: [],
-          booked_slots: [],
-        });
-      }
-
       if (!SQUARE_TOKEN) {
         return sendJson(res, 500, { ok: false, reason: "missing_token" });
       }
@@ -476,9 +459,7 @@ const server = http.createServer(async (req, res) => {
 
       return sendJson(res, 200, {
         date,
-        office_hours: `${String(OFFICE_START_HOUR).padStart(2, "0")}:00-${String(OFFICE_END_HOUR).padStart(2, "0")}:00`,
         available_slots: result.available_slots,
-        booked_slots: [], // Square doesn't return booked slots directly, just available ones
       });
     }
 
