@@ -306,6 +306,14 @@ async function listCustomerBookings({ customer_id, start_date, end_date }) {
   }
   if (end_date) {
     params.set("start_at_max", `${end_date}T23:59:59-05:00`);
+    // If looking backward (end_date set, no start_date), default to 30 days back
+    // Square doesn't reliably return all past bookings without start_at_min
+    if (!start_date) {
+      const lookback = new Date(end_date);
+      lookback.setDate(lookback.getDate() - 30);
+      const defaultStart = lookback.toISOString().split("T")[0];
+      params.set("start_at_min", `${defaultStart}T00:00:00-05:00`);
+    }
   }
 
   const response = await fetch(`${SQUARE_BASE}/v2/bookings?${params.toString()}`, {
@@ -416,6 +424,11 @@ function sendHtml(res, html) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
+
+    // Log all API requests for debugging
+    if (url.pathname.startsWith("/api/")) {
+      console.log(`[${new Date().toISOString()}] ${req.method} ${url.pathname}${url.search}`);
+    }
 
     // Serve the test page at root
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
