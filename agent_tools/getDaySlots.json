@@ -21,7 +21,7 @@
           "constant_value": "",
           "enum": null,
           "is_system_provided": false,
-          "required": false
+          "required": true
         }
       ],
       "query_params_schema": [],
