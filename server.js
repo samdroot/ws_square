@@ -170,7 +170,7 @@ async function createCustomer({ first_name, last_name, phone, date_of_birth, ema
   const data = await response.json();
   if (!response.ok) {
     const message = data?.errors?.[0]?.detail || "Square API error";
-    throw new Error(message);
+    return { ok: false, reason: "square_error", message };
   }
 
   const customer = data.customer;
@@ -275,6 +275,85 @@ async function getAvailabilityByBarber(date) {
   }
 
   return { by_member: byMember, by_time: byTime };
+}
+
+function timeToMinutes(time) {
+  if (!/^\d{2}:\d{2}$/.test(String(time || ""))) return NaN;
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
+}
+
+function getNearestTimes(availableTimes, requestedTime, limit = 3) {
+  const requestedMinutes = timeToMinutes(requestedTime);
+  const uniqueTimes = Array.from(new Set(availableTimes));
+
+  return uniqueTimes
+    .filter((time) => time !== requestedTime)
+    .map((time) => {
+      const minutes = timeToMinutes(time);
+      return { time, minutes, distance: Math.abs(minutes - requestedMinutes) };
+    })
+    .filter((entry) => Number.isFinite(entry.minutes) && Number.isFinite(entry.distance))
+    .sort((a, b) => a.distance - b.distance || a.minutes - b.minutes)
+    .slice(0, limit)
+    .map((entry) => entry.time);
+}
+
+async function checkSlotAvailability({ date, time, barber }) {
+  const availability = await getAvailabilityByBarber(date);
+
+  if (barber) {
+    const member = resolveTeamMemberId(barber);
+    if (!member) {
+      return {
+        ok: false,
+        reason: "unknown_barber",
+        error: `Unknown barber: ${barber}`,
+      };
+    }
+
+    const barberAvailability = availability.by_member.find(
+      (entry) => normalizeBarberName(entry.barber) === normalizeBarberName(member.name)
+    );
+    const slots = barberAvailability?.slots || [];
+    if (slots.includes(time)) {
+      return {
+        ok: true,
+        available: true,
+        date,
+        time,
+        barber: member.name,
+      };
+    }
+
+    return {
+      ok: true,
+      available: false,
+      date,
+      time,
+      barber: member.name,
+      suggested_times: getNearestTimes(slots, time),
+    };
+  }
+
+  const barbersAtTime = availability.by_time[time] || [];
+  if (barbersAtTime.length > 0) {
+    return {
+      ok: true,
+      available: true,
+      date,
+      time,
+      barber: barbersAtTime[0],
+    };
+  }
+
+  return {
+    ok: true,
+    available: false,
+    date,
+    time,
+    suggested_times: getNearestTimes(Object.keys(availability.by_time), time),
+  };
 }
 
 function resolveTeamMemberId(barberName) {
@@ -517,6 +596,54 @@ const server = http.createServer(async (req, res) => {
         by_member: result.by_member,
         by_time: result.by_time,
       });
+    }
+
+    // Deterministic slot check for a requested date/time/barber
+    if (req.method === "GET" && url.pathname === "/api/agent/check-slot") {
+      const date = (url.searchParams.get("date") || "").trim();
+      const time = (url.searchParams.get("time") || "").trim();
+      const barber = (url.searchParams.get("barber") || "").trim();
+
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_date",
+          error: "Missing or invalid date. Use YYYY-MM-DD format.",
+        });
+      }
+
+      if (!time || !/^\d{2}:\d{2}$/.test(time)) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "invalid_time",
+          error: "Missing or invalid time. Use HH:MM format.",
+        });
+      }
+
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token" });
+      }
+
+      let result;
+      try {
+        result = await checkSlotAvailability({
+          date,
+          time,
+          barber: barber || null,
+        });
+      } catch (error) {
+        return sendJson(res, 502, {
+          ok: false,
+          reason: "square_error",
+          error: error instanceof Error ? error.message : "Square API error",
+        });
+      }
+
+      if (!result.ok && result.reason === "unknown_barber") {
+        return sendJson(res, 400, result);
+      }
+
+      return sendJson(res, 200, result);
     }
 
     // Get customer bookings (for cancel/reschedule flows)

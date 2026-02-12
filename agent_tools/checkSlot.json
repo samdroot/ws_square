@@ -1,0 +1,59 @@
+{
+    "type": "webhook",
+    "name": "checkSlot",
+    "description": "Deterministically checks if a specific date/time is available. Optionally constrain to a preferred barber. Returns availability plus up to 3 suggested times when unavailable.",
+    "disable_interruptions": false,
+    "force_pre_tool_speech": "auto",
+    "tool_call_sound": null,
+    "tool_call_sound_behavior": "auto",
+    "tool_error_handling_mode": "auto",
+    "execution_mode": "immediate",
+    "api_schema": {
+      "url": "https://agricultural-involving-anchor-potentially.trycloudflare.com/api/agent/check-slot?date={date}&time={time}&barber={barber}",
+      "method": "GET",
+      "path_params_schema": [
+        {
+          "id": "date",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Requested date in YYYY-MM-DD format.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "time",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Requested time in HH:MM 24-hour format.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "barber",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Optional preferred barber name. Leave empty when caller says anyone is fine.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        }
+      ],
+      "query_params_schema": [],
+      "request_body_schema": null,
+      "request_headers": [],
+      "auth_connection": null
+    },
+    "assignments": [],
+    "response_timeout_secs": 20,
+    "dynamic_variables": {
+      "dynamic_variable_placeholders": {}
+    }
+  }
