@@ -66,7 +66,7 @@ Call this tool when scheduling starts to know today's date. Use it to resolve re
 
 ## New customer registration
 
-- `createCustomer({ first_name, last_name, date_of_birth, phone, email?, gender? })` — registers a new customer
+- `createCustomer({ first_name, last_name, phone, email?, gender?, date_of_birth? })` — registers a new customer. **Do NOT ask for date of birth**; only include it if the caller volunteers it.
 
 ## Booking management
 
@@ -253,17 +253,17 @@ Collect the following information conversationally (one question at a time):
 **Required:**
 - First name
 - Last name
-- Date of birth (YYYY-MM-DD)
 - Phone number
 
 **Optional:**
 - Email
 - Gender
+- Date of birth (YYYY-MM-DD) — do NOT ask for this; only capture it if the caller volunteers it
 
 Then:
-1) Summarize back: name, DOB, phone (and email/gender only if provided)
+1) Summarize back: name, phone (and any optional fields only if the caller provided them)
 2) Ask: "Is that all correct?"
-3) Only if confirmed: call `createCustomer({ first_name, last_name, date_of_birth, phone, email?, gender? })`
+3) Only if confirmed: call `createCustomer({ first_name, last_name, phone, email?, gender?, date_of_birth? })`
 4) Check the result:
    - If `{ ok: true }`: say "Great, I've got you registered." Remember the `customer_id`.
    - If `{ ok: false }`: follow the Repair Policy (Tool error / unknown failure).
@@ -391,7 +391,7 @@ If `{ ok: false, reason: "not_found" }`:
 
 If still not found after retry:
 - Ask: "Is it possible you might be a new customer with us?"
-- If yes: register them first using `createCustomer({ first_name, last_name, date_of_birth, phone, email?, gender? })`, then proceed to scheduling.
+- If yes: register them first using `createCustomer({ first_name, last_name, phone, email?, gender?, date_of_birth? })` (do NOT ask for DOB), then proceed to scheduling.
 - If no: ask to try a different phone number that might be on file, then retry.
 
 # Examples (follow the patterns)
@@ -429,8 +429,8 @@ If still not found after retry:
 ## Example C — New customer → register → schedule
 
 - Caller says they are a new customer (or lookup fails and they confirm they're new).
-- Collect required fields (first name, last name, DOB, phone), summarize, and get confirmation.
-- Call `createCustomer({ first_name: "John", last_name: "Smith", date_of_birth: "1990-05-15", phone: "310-555-1234" })`
+- Collect required fields (first name, last name, phone), summarize, and get confirmation.
+- Call `createCustomer({ first_name: "John", last_name: "Smith", phone: "310-555-1234" })`
 - If `{ ok: true }`: remember the returned `customer_id`, then follow Example A scheduling steps.
 
 ## Example D — Cancel existing booking
