@@ -1,7 +1,7 @@
 {
     "type": "webhook",
     "name": "getDaySlots",
-    "description": "\"Get all available appointment slots for a specific day. Call this after the caller provides a date to know which times are open.\"",
+    "description": "\"Get available appointment slots for a specific day across all barbers. Returns per-barber slots (by_member) and per-time barber options (by_time).\"",
     "disable_interruptions": false,
     "force_pre_tool_speech": "auto",
     "tool_call_sound": null,
@@ -16,7 +16,7 @@
           "id": "date",
           "type": "string",
           "value_type": "llm_prompt",
-          "description": "\"The date to check availability for, in YYYY-MM-DD format\"",
+          "description": "\"The date to check availability for, in YYYY-MM-DD format.\"",
           "dynamic_variable": "",
           "constant_value": "",
           "enum": null,

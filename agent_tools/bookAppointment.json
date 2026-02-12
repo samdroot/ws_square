@@ -1,7 +1,7 @@
 {
     "type": "webhook",
     "name": "bookAppointment",
-    "description": "Book an appointment for a customer. Call this after confirming the date and time with the caller. Requires the customer_id from a previous searchCustomer or createCustomer result.",
+    "description": "Book an appointment for a customer. Call this after confirming date, time, and barber with the caller. Requires the customer_id from a previous searchCustomer or createCustomer result.",
     "disable_interruptions": false,
     "force_pre_tool_speech": "auto",
     "tool_call_sound": null,
@@ -16,7 +16,7 @@
       "request_body_schema": {
         "id": "body",
         "type": "object",
-        "description": "Extract the customer ID (from a previous searchCustomer or createCustomer result), the appointment date in YYYY-MM-DD format, and the time in 24-hour HH:MM format from the conversation. Only call this after the caller has confirmed the booking.",
+        "description": "Extract customer_id, date (YYYY-MM-DD), time (HH:MM), and barber name from the conversation. Only call this after the caller has confirmed the booking.",
         "properties": [
           {
             "id": "customer_id",
@@ -45,6 +45,17 @@
             "type": "string",
             "value_type": "llm_prompt",
             "description": "The appointment time in 24-hour HH:MM format (e.g., \"14:00\" for 2 PM, \"09:30\" for 9:30 AM).",
+            "dynamic_variable": "",
+            "constant_value": "",
+            "enum": null,
+            "is_system_provided": false,
+            "required": true
+          },
+          {
+            "id": "barber",
+            "type": "string",
+            "value_type": "llm_prompt",
+            "description": "The barber's display name (for example, \"Jared Petruzzella\" or \"Chris Mills\"). Use a name from getDaySlots output or the caller's stated preference.",
             "dynamic_variable": "",
             "constant_value": "",
             "enum": null,

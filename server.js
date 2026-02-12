@@ -10,7 +10,10 @@ const SQUARE_BASE = "https://connect.squareup.com";
 const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
 const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
 const SERVICE_VARIATION_VERSION = Number(process.env.SERVICE_VARIATION_VERSION || "1770508501287");
-const TEAM_MEMBER_ID = process.env.TEAM_MEMBER_ID || "TMEQTO3a4Q6cG_nz";
+const TEAM_MEMBERS = [
+  { name: "Jared Petruzzella", id: "TMne1LwGoHglPJxE" },
+  { name: "Chris Mills", id: "TMBpHZolwKd-HJou" },
+];
 
 // Search window covers full day — Square returns only slots within configured business hours
 const OFFICE_START_HOUR = 0;
@@ -74,6 +77,13 @@ function sendJson(res, status, body) {
 
 function toDigits(value) {
   return String(value || "").replace(/\D/g, "");
+}
+
+function normalizeBarberName(value) {
+  return String(value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
 }
 
 function isValidPhoneQuery(value) {
@@ -160,7 +170,7 @@ async function createCustomer({ first_name, last_name, phone, date_of_birth, ema
   const data = await response.json();
   if (!response.ok) {
     const message = data?.errors?.[0]?.detail || "Square API error";
-    return { ok: false, reason: "square_error", message };
+    throw new Error(message);
   }
 
   const customer = data.customer;
@@ -192,9 +202,9 @@ function readBody(req) {
   });
 }
 
-async function searchAvailability(date) {
+async function searchAvailability(date, teamMemberId) {
   // date is YYYY-MM-DD
-  // Build start/end times for the day (9 AM - 5 PM local time)
+  // Build start/end times for the day
   // Using ISO format with timezone offset
   const startAt = `${date}T${String(OFFICE_START_HOUR).padStart(2, "0")}:00:00-05:00`;
   const endAt = `${date}T${String(OFFICE_END_HOUR).padStart(2, "0")}:00:00-05:00`;
@@ -217,7 +227,7 @@ async function searchAvailability(date) {
           segment_filters: [
             {
               service_variation_id: SERVICE_VARIATION_ID,
-              team_member_id_filter: { any: [TEAM_MEMBER_ID] },
+              team_member_id_filter: { any: [teamMemberId] },
             },
           ],
         },
@@ -228,7 +238,7 @@ async function searchAvailability(date) {
   const data = await response.json();
   if (!response.ok) {
     const message = data?.errors?.[0]?.detail || "Square API error";
-    return { ok: false, reason: "square_error", message };
+    throw new Error(message);
   }
 
   // Extract available slots from Square response
@@ -236,21 +246,45 @@ async function searchAvailability(date) {
   const availabilities = Array.isArray(data.availabilities) ? data.availabilities : [];
   
   // Convert to HH:MM format (extract hour:minute from ISO timestamp)
-  const availableSlots = availabilities.map((slot) => {
+  return availabilities.map((slot) => {
     const dt = new Date(slot.start_at);
     // Get hours and minutes in local time
     const hours = dt.getHours().toString().padStart(2, "0");
     const minutes = dt.getMinutes().toString().padStart(2, "0");
     return `${hours}:${minutes}`;
   });
-
-  // Sort slots chronologically
-  availableSlots.sort();
-
-  return { ok: true, available_slots: availableSlots };
 }
 
-async function createBooking({ customer_id, date, time }) {
+async function getAvailabilityByBarber(date) {
+  const byMember = [];
+  const byTime = {};
+
+  for (const member of TEAM_MEMBERS) {
+    const slots = await searchAvailability(date, member.id);
+    byMember.push({
+      barber: member.name,
+      slots,
+    });
+
+    for (const time of slots) {
+      if (!byTime[time]) {
+        byTime[time] = [];
+      }
+      byTime[time].push(member.name);
+    }
+  }
+
+  return { by_member: byMember, by_time: byTime };
+}
+
+function resolveTeamMemberId(barberName) {
+  const normalized = normalizeBarberName(barberName);
+  if (!normalized) return null;
+  const match = TEAM_MEMBERS.find((member) => normalizeBarberName(member.name) === normalized);
+  return match || null;
+}
+
+async function createBooking({ customer_id, date, time, team_member_id, barber }) {
   // Convert date (YYYY-MM-DD) and time (HH:MM) to ISO timestamp with timezone
   // Using EST timezone (-05:00)
   const startAt = `${date}T${time}:00-05:00`;
@@ -269,7 +303,7 @@ async function createBooking({ customer_id, date, time }) {
         customer_id: customer_id,
         appointment_segments: [
           {
-            team_member_id: TEAM_MEMBER_ID,
+            team_member_id,
             service_variation_id: SERVICE_VARIATION_ID,
             service_variation_version: SERVICE_VARIATION_VERSION,
           },
@@ -291,6 +325,7 @@ async function createBooking({ customer_id, date, time }) {
       id: booking.id,
       date,
       time,
+      barber,
     },
   };
 }
@@ -465,14 +500,22 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 500, { ok: false, reason: "missing_token" });
       }
 
-      const result = await searchAvailability(date);
-      if (!result.ok) {
-        return sendJson(res, 502, result);
+      let result;
+      try {
+        result = await getAvailabilityByBarber(date);
+      } catch (error) {
+        return sendJson(res, 502, {
+          ok: false,
+          reason: "square_error",
+          error: error instanceof Error ? error.message : "Square API error",
+        });
       }
 
       return sendJson(res, 200, {
+        ok: true,
         date,
-        available_slots: result.available_slots,
+        by_member: result.by_member,
+        by_time: result.by_time,
       });
     }
 
@@ -596,14 +639,14 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, reason: "invalid_json" });
       }
 
-      const { customer_id, date, time } = body;
+      const { customer_id, date, time, barber } = body;
 
       // Validate required fields
-      if (!customer_id || !date || !time) {
+      if (!customer_id || !date || !time || !barber) {
         return sendJson(res, 400, {
           ok: false,
           reason: "missing_fields",
-          error: "Missing required fields: customer_id, date, time",
+          error: "Missing required fields: customer_id, date, time, barber",
         });
       }
 
@@ -625,7 +668,22 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const result = await createBooking({ customer_id, date, time });
+      const member = resolveTeamMemberId(barber);
+      if (!member) {
+        return sendJson(res, 400, {
+          ok: false,
+          reason: "unknown_barber",
+          error: `Unknown barber: ${barber}`,
+        });
+      }
+
+      const result = await createBooking({
+        customer_id,
+        date,
+        time,
+        team_member_id: member.id,
+        barber: member.name,
+      });
       const status = result.ok ? 201 : 502;
       return sendJson(res, status, result);
     }
