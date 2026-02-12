@@ -149,9 +149,10 @@ async function searchCustomersByPhone(phoneQuery) {
 async function createCustomer({ first_name, last_name, phone, date_of_birth, email }) {
   const customerData = {
     given_name: first_name.trim(),
-    family_name: last_name.trim(),
     phone_number: phone.trim(),
   };
+
+  if (last_name) customerData.family_name = String(last_name).trim();
 
   // Optional fields
   if (date_of_birth) customerData.birthday = date_of_birth;
@@ -739,12 +740,12 @@ const server = http.createServer(async (req, res) => {
 
       const { first_name, last_name, phone, date_of_birth, email } = body;
 
-      // Validate required fields (matching dental app contract)
-      if (!first_name || !last_name || !phone) {
+      // Validate required fields
+      if (!first_name || !phone) {
         return sendJson(res, 400, {
           ok: false,
           reason: "missing_fields",
-          error: "Missing required fields: first_name, last_name, phone",
+          error: "Missing required fields: first_name, phone",
         });
       }
 

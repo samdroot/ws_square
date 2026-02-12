@@ -1,7 +1,7 @@
 {
     "type": "webhook",
     "name": "createCustomer",
-    "description": "Register a new customer in the system. Call this only after collecting and confirming all required info (first name, last name, phone) with the caller.",
+    "description": "Register a new customer in the system. Call this after collecting the required info (first name, phone). Optional fields may be included only if the caller volunteers them.",
     "disable_interruptions": false,
     "force_pre_tool_speech": "auto",
     "tool_call_sound": null,
@@ -16,7 +16,7 @@
       "request_body_schema": {
         "id": "body",
         "type": "object",
-        "description": "Extract the new customer's personal information from the conversation. Required: first name, last name, and phone number. Optional: date of birth (YYYY-MM-DD), email, and gender. Only call this after summarizing the info back to the caller and receiving confirmation.",
+        "description": "Extract the new customer's personal information from the conversation. Required: first name and phone number. Optional: last name, date of birth (YYYY-MM-DD), email, and gender. Capture optional fields only if the caller volunteers them.",
         "properties": [
           {
             "id": "first_name",
@@ -38,7 +38,7 @@
             "constant_value": "",
             "enum": null,
             "is_system_provided": false,
-            "required": true
+            "required": false
           },
           {
             "id": "phone",
