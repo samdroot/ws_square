@@ -360,8 +360,21 @@ async function checkSlotAvailability({ date, time, barber }) {
 function resolveTeamMemberId(barberName) {
   const normalized = normalizeBarberName(barberName);
   if (!normalized) return null;
-  const match = TEAM_MEMBERS.find((member) => normalizeBarberName(member.name) === normalized);
-  return match || null;
+
+  // 1) Exact full-name match (preferred)
+  const exact = TEAM_MEMBERS.find((member) => normalizeBarberName(member.name) === normalized);
+  if (exact) return exact;
+
+  // 2) Fallback: unique first-name match (safe only when unambiguous)
+  // Example: "Jared" -> "Jared Petruzzella" if there is exactly one Jared
+  if (normalized.includes(" ")) return null;
+  const firstNameMatches = TEAM_MEMBERS.filter((member) => {
+    const memberFirst = normalizeBarberName(member.name).split(" ")[0];
+    return memberFirst === normalized;
+  });
+  if (firstNameMatches.length === 1) return firstNameMatches[0];
+
+  return null;
 }
 
 async function createBooking({ customer_id, date, time, team_member_id, barber }) {
