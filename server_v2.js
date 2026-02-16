@@ -205,6 +205,26 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { status: "ok", version: "v2" });
   }
 
+  // Get customer info (hardcoded for workflow testing)
+  if (req.method === "GET" && url.pathname === "/api/v2/get-customer-info") {
+    return sendJson(res, 200, {
+      name: "John Smith",
+      phone: "+15551234567",
+      customer_id: "CUST_TEST_001"
+    });
+  }
+
+  // Get upcoming appointments (hardcoded for workflow testing)
+  if (req.method === "GET" && url.pathname === "/api/v2/get-appointments") {
+    return sendJson(res, 200, {
+      customer_id: "CUST_TEST_001",
+      appointments: [
+        { date: "2026-02-20", time: "14:00", barber: "Chris Mills", service: "Haircut" },
+        { date: "2026-02-25", time: "10:00", barber: "Jared Petruzzella", service: "Haircut" }
+      ]
+    });
+  }
+
   // Main endpoint: Check availability
   if (req.method === "GET" && url.pathname === "/api/v2/check-availability") {
     const date = (url.searchParams.get("date") || "").trim();
@@ -240,6 +260,9 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`\n🚀 Server v2 running on http://localhost:${PORT}`);
-  console.log(`\n📡 Endpoint: GET /api/v2/check-availability?date=YYYY-MM-DD&time=HH:MM&barber=optional`);
+  console.log(`\n📡 Endpoints:`);
+  console.log(`   GET /api/v2/check-availability?date=YYYY-MM-DD&time=HH:MM&barber=optional`);
+  console.log(`   GET /api/v2/get-customer-info`);
+  console.log(`   GET /api/v2/get-appointments`);
   console.log(`\n💡 Expose with: cloudflared tunnel --url http://localhost:${PORT}\n`);
 });
