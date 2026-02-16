@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SDK Pre-fetch Test</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: system-ui, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #1a1a2e;
+      color: #fff;
+      padding: 2rem;
+    }
+    h1 { margin-bottom: 1rem; }
+    .status { color: #a0aec0; margin-bottom: 2rem; }
+    button {
+      padding: 1rem 2rem;
+      font-size: 1.2rem;
+      background: #4f46e5;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button:hover { background: #4338ca; }
+    button:disabled { background: #6b7280; cursor: not-allowed; }
+    .log {
+      margin-top: 2rem;
+      padding: 1rem;
+      background: rgba(255,255,255,0.1);
+      border-radius: 8px;
+      width: 100%;
+      max-width: 600px;
+      max-height: 300px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 0.875rem;
+    }
+    .log-entry { margin: 0.25rem 0; }
+    .log-entry.error { color: #f87171; }
+    .log-entry.success { color: #4ade80; }
+    .config {
+      margin-bottom: 1rem;
+      padding: 1rem;
+      background: rgba(255,255,255,0.05);
+      border-radius: 8px;
+    }
+    input {
+      padding: 0.5rem;
+      border-radius: 4px;
+      border: 1px solid #4b5563;
+      background: #374151;
+      color: white;
+      width: 300px;
+    }
+    label { display: block; margin-bottom: 0.5rem; color: #9ca3af; }
+  </style>
+</head>
+<body>
+  <h1>SDK Pre-fetch Test</h1>
+  <p class="status" id="status">Ready to test pre-fetching with ElevenLabs SDK</p>
+  
+  <div class="config">
+    <label for="agentId">Agent ID:</label>
+    <input type="text" id="agentId" placeholder="Enter your ElevenLabs Agent ID">
+  </div>
+  
+  <button id="startBtn">Start Conversation</button>
+  <button id="endBtn" style="display:none; margin-top:1rem; background:#dc2626;">End Conversation</button>
+  
+  <div class="log" id="log"></div>
+
+  <script type="module">
+    import { Conversation } from 'https://esm.sh/@elevenlabs/client@0.14.0';
+    
+    const startBtn = document.getElementById('startBtn');
+    const endBtn = document.getElementById('endBtn');
+    const status = document.getElementById('status');
+    const logEl = document.getElementById('log');
+    const agentIdInput = document.getElementById('agentId');
+    
+    let conversation = null;
+    
+    function log(message, type = '') {
+      const entry = document.createElement('div');
+      entry.className = `log-entry ${type}`;
+      entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+      logEl.appendChild(entry);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    
+    startBtn.addEventListener('click', async () => {
+      const agentId = agentIdInput.value.trim();
+      if (!agentId) {
+        log('Please enter an Agent ID', 'error');
+        return;
+      }
+      
+      startBtn.disabled = true;
+      status.textContent = 'Fetching customer data...';
+      
+      try {
+        // Step 1: Pre-fetch customer data from our server
+        log('Fetching customer info from server...');
+        const response = await fetch('/api/v2/get-customer-info');
+        const customerData = await response.json();
+        log(`Got customer: ${customerData.name}`, 'success');
+        
+        // Step 2: Build the prompt with pre-fetched data
+        const customPrompt = `You are a friendly receptionist at District Barbers in Boston.
+
+IMPORTANT: Customer information has been pre-loaded:
+- Customer Name: ${customerData.name}
+- Customer Phone: ${customerData.phone}
+- Customer ID: ${customerData.customer_id}
+
+Use this information naturally in conversation. If they ask their name, tell them.
+Be friendly and helpful. Keep responses short.`;
+
+        const firstMessage = `Hey ${customerData.name}! How can I help you today?`;
+        
+        log('Starting conversation with pre-fetched data...');
+        status.textContent = 'Connecting...';
+        
+        // Step 3: Start conversation with overrides
+        conversation = await Conversation.startSession({
+          agentId: agentId,
+          overrides: {
+            agent: {
+              prompt: {
+                prompt: customPrompt,
+              },
+              firstMessage: firstMessage,
+            },
+          },
+          onConnect: () => {
+            log('Connected!', 'success');
+            status.textContent = 'Connected - Speak now!';
+            endBtn.style.display = 'block';
+          },
+          onDisconnect: () => {
+            log('Disconnected');
+            status.textContent = 'Disconnected';
+            startBtn.disabled = false;
+            endBtn.style.display = 'none';
+          },
+          onMessage: (message) => {
+            log(`Message: ${JSON.stringify(message)}`);
+          },
+          onError: (error) => {
+            log(`Error: ${error}`, 'error');
+          },
+          onModeChange: (mode) => {
+            log(`Mode: ${mode.mode}`);
+          },
+        });
+        
+        log('Conversation started with pre-fetched customer data!', 'success');
+        
+      } catch (error) {
+        log(`Failed: ${error.message}`, 'error');
+        status.textContent = 'Failed to start';
+        startBtn.disabled = false;
+      }
+    });
+    
+    endBtn.addEventListener('click', async () => {
+      if (conversation) {
+        await conversation.endSession();
+        conversation = null;
+        log('Session ended');
+      }
+    });
+  </script>
+</body>
+</html>
