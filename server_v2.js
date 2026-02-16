@@ -392,6 +392,9 @@ Convert spoken times to HH:MM:
   }
 
   // Main endpoint: Check availability
+  // Set to true to simulate caching (returns hardcoded result, skips Square API)
+  const SIMULATE_CACHE = true;
+  
   if (req.method === "GET" && url.pathname === "/api/v2/check-availability") {
     const date = (url.searchParams.get("date") || "").trim();
     const time = (url.searchParams.get("time") || "").trim();
@@ -405,6 +408,17 @@ Convert spoken times to HH:MM:
     // Validate time
     if (!time || !/^\d{2}:\d{2}$/.test(time)) {
       return sendJson(res, 400, { available: false, error: "Invalid time. Use HH:MM." });
+    }
+
+    // Simulate cache hit - return hardcoded result immediately
+    if (SIMULATE_CACHE) {
+      console.log(`[${new Date().toISOString()}] SIMULATED CACHE HIT for ${date} ${time}`);
+      return sendJson(res, 200, {
+        available: true,
+        date: date,
+        time: time,
+        barber: barber || "Jared Petruzzella"
+      });
     }
 
     if (!SQUARE_TOKEN) {
@@ -535,11 +549,13 @@ Optional: barber name
 
 server.listen(PORT, () => {
   console.log(`\n🚀 Server v2 running on http://localhost:${PORT}`);
+  console.log(`\n⚡ CACHE SIMULATION: ENABLED (hardcoded results, no Square API calls)`);
+  console.log(`   To disable, set SIMULATE_CACHE = false in server_v2.js`);
   console.log(`\n📡 Endpoints:`);
   console.log(`   GET  /                           (SDK test page)`);
   console.log(`   POST /twilio/incoming            (Twilio webhook - direct)`);
   console.log(`   POST /api/v2/initiation-webhook  (ElevenLabs initiation webhook)`);
-  console.log(`   GET  /api/v2/check-availability  (Tool endpoint)`);
+  console.log(`   GET  /api/v2/check-availability  (Tool endpoint - SIMULATED)`);
   console.log(`   GET  /api/v2/get-customer-info`);
   console.log(`   GET  /api/v2/get-appointments`);
   console.log(`\n📞 For ElevenLabs Twilio integration:`);
