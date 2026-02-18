@@ -84,12 +84,44 @@ function timeToMinutes(time) {
   return h * 60 + m;
 }
 
+/**
+ * Get the next N days starting from today (in EST)
+ */
+function getNextDays(numDays) {
+  const days = [];
+  const now = new Date();
+  const estOffset = -5 * 60;
+  const estNow = new Date(now.getTime() + (estOffset - now.getTimezoneOffset()) * 60000);
+
+  for (let i = 0; i < numDays; i++) {
+    const d = new Date(estNow);
+    d.setDate(d.getDate() + i);
+    days.push(d.toISOString().split("T")[0]);
+  }
+  return days;
+}
+
+/**
+ * Get current EST timestamp
+ */
+function getEstTimestamp() {
+  const now = new Date();
+  const estOffset = -5 * 60;
+  const estNow = new Date(now.getTime() + (estOffset - now.getTimezoneOffset()) * 60000);
+  return estNow.toISOString().replace("Z", "-05:00");
+}
+
 // ============================================================================
 // Square API Functions
 // ============================================================================
 
 async function searchCustomersByPhone(phoneQuery) {
-  const digits = toDigits(phoneQuery);
+  let digits = toDigits(phoneQuery);
+  
+  // Strip US country code if present (11 digits starting with "1")
+  if (digits.length === 11 && digits.startsWith("1")) {
+    digits = digits.slice(1);
+  }
   
   if (digits.length < 4) {
     return { ok: false, reason: "invalid_query", message: "Phone must have at least 4 digits" };
@@ -185,6 +217,55 @@ async function searchBarberAvailability(date, teamMemberId) {
     const estDate = new Date(utcDate.getTime() - 5 * 60 * 60 * 1000);
     return `${estDate.getUTCHours().toString().padStart(2, "0")}:${estDate.getUTCMinutes().toString().padStart(2, "0")}`;
   });
+}
+
+/**
+ * Fetch availability for the next N days for all barbers
+ * Returns compact format for prompt injection
+ */
+async function fetchAvailabilityForDays(numDays = 5) {
+  const days = getNextDays(numDays);
+  const result = {
+    tz: "America/New_York",
+    slot_minutes: 30,
+    as_of: getEstTimestamp(),
+    days: {},
+  };
+
+  // Fetch all days in parallel
+  const dayPromises = days.map(async (date) => {
+    const dayData = {};
+    
+    // Fetch all barbers for this day in parallel
+    const barberPromises = TEAM_MEMBERS.map(async (member) => {
+      try {
+        const times = await searchBarberAvailability(date, member.id);
+        dayData[member.name] = times;
+      } catch (error) {
+        console.error(`[${new Date().toISOString()}] Error fetching availability for ${member.name} on ${date}:`, error.message);
+        dayData[member.name] = [];
+      }
+    });
+    
+    await Promise.all(barberPromises);
+    return { date, dayData };
+  });
+
+  const dayResults = await Promise.all(dayPromises);
+  
+  for (const { date, dayData } of dayResults) {
+    // Check if all barbers have empty arrays (could be closed day)
+    const totalSlots = Object.values(dayData).flat().length;
+    if (totalSlots === 0) {
+      // Could be closed - mark as null, or keep empty arrays
+      // For now, keep empty arrays to distinguish "fully booked" from "closed"
+      result.days[date] = dayData;
+    } else {
+      result.days[date] = dayData;
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -421,6 +502,15 @@ const server = http.createServer(async (req, res) => {
       let customerId = "";
       let customerStatus = "new";
       let appointmentsList = "No upcoming appointments.";
+      let availability = null;
+
+      // Pre-fetch availability for the next 5 days (runs in parallel with customer lookup)
+      const availabilityPromise = SQUARE_TOKEN 
+        ? fetchAvailabilityForDays(5).catch((err) => {
+            console.error(`[${new Date().toISOString()}] Failed to fetch availability:`, err.message);
+            return null;
+          })
+        : Promise.resolve(null);
 
       // Look up customer if we have a phone number
       if (callerPhone && SQUARE_TOKEN) {
@@ -450,6 +540,13 @@ const server = http.createServer(async (req, res) => {
         console.log(`[${new Date().toISOString()}] WARNING: SQUARE_TOKEN not set, using defaults`);
       }
 
+      // Wait for availability data
+      availability = await availabilityPromise;
+      if (availability) {
+        const totalSlots = Object.values(availability.days).flatMap(d => Object.values(d || {}).flat()).length;
+        console.log(`[${new Date().toISOString()}] Fetched availability: ${Object.keys(availability.days).length} days, ${totalSlots} total slots`);
+      }
+
       // Return dynamic variables (no prompt override needed)
       const response = {
         dynamic_variables: {
@@ -458,10 +555,16 @@ const server = http.createServer(async (req, res) => {
           customer_id: customerId,
           customer_status: customerStatus,
           appointments_list: appointmentsList,
+          availability: availability ? JSON.stringify(availability, null, 2) : "Availability data unavailable.",
         },
       };
 
-      console.log(`[${new Date().toISOString()}] Returning dynamic variables:`, JSON.stringify(response.dynamic_variables, null, 2));
+      // Log dynamic variables (with availability shown separately for readability)
+      const { availability: _, ...varsWithoutAvailability } = response.dynamic_variables;
+      console.log(`[${new Date().toISOString()}] Returning dynamic variables:`, JSON.stringify(varsWithoutAvailability, null, 2));
+      if (availability) {
+        console.log(`[${new Date().toISOString()}] Availability (5 days):`, JSON.stringify(availability, null, 2));
+      }
       return sendJson(res, 200, response);
 
     } catch (error) {
@@ -563,6 +666,7 @@ server.listen(PORT, () => {
   console.log(`\n📋 Initiation webhook returns:`);
   console.log(`   - customer_name, customer_phone, customer_id, customer_status`);
   console.log(`   - appointments_list`);
+  console.log(`   - availability (5-day availability for all barbers)`);
   console.log(`\n🛠️  checkSlot tool:`);
   console.log(`   Input:  { date, time, barber? }`);
   console.log(`   Output: { date, time, barber, available, alternatives }`);
