@@ -1,8 +1,9 @@
 /**
- * server_dyn.js - Minimal server for testing dynamic variables
+ * server_dyn.js - Voice agent server with dynamic variables and tools
  * 
- * Only endpoint: POST /api/initiation
- * Returns dynamic variables for ElevenLabs conversation initiation
+ * Endpoints:
+ * - POST /api/initiation  - ElevenLabs conversation initiation webhook
+ * - POST /api/check-slot  - Check appointment availability
  */
 
 import http from "node:http";
@@ -13,11 +14,19 @@ const SQUARE_TOKEN = process.env.SQUARE_TOKEN || "";
 const SQUARE_VERSION = process.env.SQUARE_VERSION || "2026-01-22";
 const SQUARE_BASE = "https://connect.squareup.com";
 
+// Square booking IDs
+const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
+const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
+
 // Team members for barber name lookup
 const TEAM_MEMBERS = [
-  { name: "Jared Petruzzella", id: "TMne1LwGoHglPJxE" },
-  { name: "Chris Mills", id: "TMBpHZolwKd-HJou" },
+  { name: "Jared", fullName: "Jared Petruzzella", id: "TMne1LwGoHglPJxE" },
+  { name: "Chris", fullName: "Chris Mills", id: "TMBpHZolwKd-HJou" },
 ];
+
+// Search window for availability
+const OFFICE_START_HOUR = 0;
+const OFFICE_END_HOUR = 23;
 
 // ============================================================================
 // Helper Functions
@@ -38,6 +47,41 @@ function toDigits(value) {
 function getBarberName(teamMemberId) {
   const member = TEAM_MEMBERS.find((m) => m.id === teamMemberId);
   return member ? member.name : "Unknown";
+}
+
+function normalizeBarberName(value) {
+  return String(value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+function resolveTeamMember(barberName) {
+  const normalized = normalizeBarberName(barberName);
+  if (!normalized) return null;
+
+  // Try exact match on short name
+  const exact = TEAM_MEMBERS.find((m) => normalizeBarberName(m.name) === normalized);
+  if (exact) return exact;
+
+  // Try full name match
+  const fullMatch = TEAM_MEMBERS.find((m) => normalizeBarberName(m.fullName) === normalized);
+  if (fullMatch) return fullMatch;
+
+  // Try first name match
+  const firstNameMatches = TEAM_MEMBERS.filter((m) => {
+    const memberFirst = normalizeBarberName(m.fullName).split(" ")[0];
+    return memberFirst === normalized;
+  });
+  if (firstNameMatches.length === 1) return firstNameMatches[0];
+
+  return null;
+}
+
+function timeToMinutes(time) {
+  if (!/^\d{2}:\d{2}$/.test(String(time || ""))) return NaN;
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
 }
 
 // ============================================================================
@@ -98,6 +142,130 @@ async function searchCustomersByPhone(phoneQuery) {
   }
 
   return { ok: true, customers: matches };
+}
+
+/**
+ * Search availability for a single barber on a given date
+ * Returns array of available times in HH:MM format
+ */
+async function searchBarberAvailability(date, teamMemberId) {
+  const startAt = `${date}T${String(OFFICE_START_HOUR).padStart(2, "0")}:00:00-05:00`;
+  const endAt = `${date}T${String(OFFICE_END_HOUR).padStart(2, "0")}:00:00-05:00`;
+
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings/availability/search`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      query: {
+        filter: {
+          location_id: LOCATION_ID,
+          start_at_range: { start_at: startAt, end_at: endAt },
+          segment_filters: [{
+            service_variation_id: SERVICE_VARIATION_ID,
+            team_member_id_filter: { any: [teamMemberId] },
+          }],
+        },
+      },
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data?.errors?.[0]?.detail || "Square API error");
+  }
+
+  // Convert UTC times to EST HH:MM format
+  const availabilities = Array.isArray(data.availabilities) ? data.availabilities : [];
+  return availabilities.map((slot) => {
+    const utcDate = new Date(slot.start_at);
+    const estDate = new Date(utcDate.getTime() - 5 * 60 * 60 * 1000);
+    return `${estDate.getUTCHours().toString().padStart(2, "0")}:${estDate.getUTCMinutes().toString().padStart(2, "0")}`;
+  });
+}
+
+/**
+ * Check slot availability - separate API call per barber to get complete data
+ * Always queries ALL barbers for comprehensive alternatives
+ * Returns: { date, time, barber, available, alternatives }
+ */
+async function checkSlotAvailability({ date, time, barber }) {
+  const targetMember = barber && barber !== "any" ? resolveTeamMember(barber) : null;
+  
+  // Always query ALL barbers for comprehensive alternatives
+  const slots = [];
+  for (const member of TEAM_MEMBERS) {
+    const times = await searchBarberAvailability(date, member.id);
+    for (const t of times) {
+      slots.push({ time: t, barber: member.name });
+    }
+  }
+
+  // Check if requested time is available (for specific barber if requested)
+  let matchingSlots;
+  if (targetMember) {
+    // Check only the requested barber's availability
+    matchingSlots = slots.filter(s => s.time === time && s.barber === targetMember.name);
+  } else {
+    // Check if any barber is available at that time
+    matchingSlots = slots.filter(s => s.time === time);
+  }
+  const available = matchingSlots.length > 0;
+
+  // Determine which barber to return
+  // - If specific barber requested: use that
+  // - If "any" and available: pick first available barber at that time (follows TEAM_MEMBERS order)
+  // - If "any" and not available: return "any"
+  let selectedBarber;
+  if (targetMember) {
+    selectedBarber = targetMember.name;
+  } else if (available && matchingSlots.length > 0) {
+    selectedBarber = matchingSlots[0].barber;
+  } else {
+    selectedBarber = "any";
+  }
+
+  // Build comprehensive alternatives:
+  // 1. Other barbers at same time
+  // 2. Earlier times (closest first)
+  // 3. Later times (closest first)
+  const requestedMinutes = timeToMinutes(time);
+  const otherSlots = slots.filter(s => !(s.time === time && s.barber === selectedBarber));
+  
+  // Same time, different barber
+  const sameTime = otherSlots
+    .filter(s => s.time === time)
+    .slice(0, 2);
+  
+  // Earlier times (sorted by closest to requested)
+  const earlier = otherSlots
+    .filter(s => timeToMinutes(s.time) < requestedMinutes)
+    .sort((a, b) => timeToMinutes(b.time) - timeToMinutes(a.time)) // Closest first
+    .slice(0, 2);
+  
+  // Later times (sorted by closest to requested)
+  const later = otherSlots
+    .filter(s => timeToMinutes(s.time) > requestedMinutes)
+    .sort((a, b) => timeToMinutes(a.time) - timeToMinutes(b.time)) // Closest first
+    .slice(0, 2);
+  
+  // Combine: same time first, then interleave earlier/later
+  const alternatives = [
+    ...sameTime,
+    ...earlier,
+    ...later,
+  ].map(({ time, barber }) => ({ time, barber }));
+
+  return {
+    date,
+    time,
+    barber: selectedBarber,
+    available,
+    alternatives,
+  };
 }
 
 async function listCustomerBookings(customerId) {
@@ -302,6 +470,74 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ============================================================================
+  // Tool endpoint: Check Slot Availability
+  // ============================================================================
+  if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/check-slot") {
+    try {
+      // Support both GET (query params) and POST (body)
+      let params;
+      if (req.method === "GET") {
+        params = {
+          date: url.searchParams.get("date") || "",
+          time: url.searchParams.get("time") || "",
+          barber: url.searchParams.get("barber") || "",
+        };
+      } else {
+        const body = await readBody(req);
+        params = JSON.parse(body || "{}");
+      }
+      
+      console.log(`[${new Date().toISOString()}] check-slot request:`, JSON.stringify(params));
+
+      // Extract and validate parameters
+      const date = (params.date || "").trim();
+      const time = (params.time || "").trim();
+      const barberInput = (params.barber || "").trim();
+
+      // Validate date format (YYYY-MM-DD) - LLM handles natural language conversion
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, {
+          error: `Invalid date format: "${date}". Use YYYY-MM-DD format.`,
+        });
+      }
+
+      // Validate time format (HH:MM)
+      if (!time || !/^\d{2}:\d{2}$/.test(time)) {
+        return sendJson(res, 400, {
+          error: `Invalid time format: "${time}". Use HH:MM format.`,
+        });
+      }
+
+      // Resolve barber (default to "any")
+      let barber = "any";
+      if (barberInput) {
+        const member = resolveTeamMember(barberInput);
+        if (!member) {
+          return sendJson(res, 400, {
+            error: `Unknown barber: "${barberInput}". Available: Jared, Chris.`,
+          });
+        }
+        barber = member.name;
+      }
+
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { error: "Server configuration error: missing SQUARE_TOKEN" });
+      }
+
+      // Single API call - check availability and get alternatives
+      console.log(`[${new Date().toISOString()}] Checking availability for ${date} ${time} (barber: ${barber})`);
+      const response = await checkSlotAvailability({ date, time, barber });
+
+      console.log(`[${new Date().toISOString()}] check-slot response:`, JSON.stringify(response));
+      return sendJson(res, 200, response);
+
+    } catch (error) {
+      console.error(`[${new Date().toISOString()}] check-slot error:`, error);
+      return sendJson(res, 500, { error: "Failed to check availability" });
+    }
+  }
+
   // Health check
   if (req.method === "GET" && url.pathname === "/health") {
     return sendJson(res, 200, { status: "ok", timestamp: new Date().toISOString() });
@@ -316,17 +552,19 @@ const server = http.createServer(async (req, res) => {
 // ============================================================================
 
 server.listen(PORT, () => {
-  console.log(`\n🚀 Dynamic Variables Server running on http://localhost:${PORT}`);
-  console.log(`\n📡 Endpoint:`);
-  console.log(`   POST /api/initiation  (ElevenLabs initiation webhook)`);
-  console.log(`   GET  /health          (Health check)`);
+  console.log(`\n🚀 Voice Agent Server running on http://localhost:${PORT}`);
+  console.log(`\n📡 Endpoints:`);
+  console.log(`   POST /api/initiation   (ElevenLabs initiation webhook)`);
+  console.log(`   POST /api/check-slot   (Check availability tool)`);
+  console.log(`   GET  /health           (Health check)`);
   console.log(`\n🔧 Configuration:`);
   console.log(`   SQUARE_TOKEN: ${SQUARE_TOKEN ? "✓ set" : "✗ missing"}`);
-  console.log(`\n📋 Dynamic variables returned:`);
-  console.log(`   - customer_name`);
-  console.log(`   - customer_phone`);
-  console.log(`   - customer_id`);
-  console.log(`   - customer_status`);
+  console.log(`   LOCATION_ID: ${LOCATION_ID}`);
+  console.log(`\n📋 Initiation webhook returns:`);
+  console.log(`   - customer_name, customer_phone, customer_id, customer_status`);
   console.log(`   - appointments_list`);
+  console.log(`\n🛠️  checkSlot tool:`);
+  console.log(`   Input:  { date, time, barber? }`);
+  console.log(`   Output: { date, time, barber, available, alternatives }`);
   console.log(`\n💡 Expose with: cloudflared tunnel --url http://localhost:${PORT}\n`);
 });
