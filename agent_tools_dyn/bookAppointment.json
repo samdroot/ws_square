@@ -1,0 +1,102 @@
+{
+  "type": "webhook",
+  "name": "bookAppointment",
+  "description": "Book an appointment after the caller confirms date, time, and barber. If customer_id is empty, the server creates a new customer using given_name and phone, then books.",
+  "disable_interruptions": false,
+  "force_pre_tool_speech": "auto",
+  "tool_call_sound": null,
+  "tool_call_sound_behavior": "auto",
+  "tool_error_handling_mode": "auto",
+  "execution_mode": "immediate",
+  "api_schema": {
+    "url": "https://classified-idaho-christ-book.trycloudflare.com/api/book-appointment",
+    "method": "POST",
+    "path_params_schema": [],
+    "query_params_schema": [],
+    "request_body_schema": {
+      "id": "body",
+      "type": "object",
+      "description": "Book an appointment. customer_id and phone come from dynamic variables. given_name is required only when customer_id is empty.",
+      "properties": [
+        {
+          "id": "customer_id",
+          "type": "string",
+          "value_type": "dynamic_variable",
+          "description": "",
+          "dynamic_variable": "customer_id",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "phone",
+          "type": "string",
+          "value_type": "dynamic_variable",
+          "description": "",
+          "dynamic_variable": "customer_phone",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "given_name",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Customer first name. Required if customer_id is empty. Do not pass placeholder values like 'there'.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        },
+        {
+          "id": "date",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Appointment date in YYYY-MM-DD format.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "time",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Appointment time in HH:MM 24-hour format.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "barber",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Barber name: Jared or Chris.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        }
+      ],
+      "required": false,
+      "value_type": "llm_prompt"
+    },
+    "request_headers": [],
+    "auth_connection": null
+  },
+  "assignments": [],
+  "response_timeout_secs": 20,
+  "dynamic_variables": {
+    "dynamic_variable_placeholders": {
+      "customer_phone": "5413601010",
+      "customer_id": "B18AV0ZWN1524D0GGQRB78KFEW"
+    }
+  }
+}

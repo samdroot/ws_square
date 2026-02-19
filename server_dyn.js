@@ -3,7 +3,8 @@
  * 
  * Endpoints:
  * - POST /api/initiation  - ElevenLabs conversation initiation webhook
- * - POST /api/check-slot  - Check appointment availability
+ * - GET  /api/check-slot  - Check/fetch appointment availability
+ * - POST /api/book-appointment - Create booking (and customer if needed)
  */
 
 import http from "node:http";
@@ -17,6 +18,7 @@ const SQUARE_BASE = "https://connect.squareup.com";
 // Square booking IDs
 const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
 const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
+const SERVICE_VARIATION_VERSION = Number(process.env.SERVICE_VARIATION_VERSION || "1770508501287");
 
 // Team members for barber name lookup
 const TEAM_MEMBERS = [
@@ -177,6 +179,85 @@ async function searchCustomersByPhone(phoneQuery) {
   }
 
   return { ok: true, customers: matches };
+}
+
+async function createCustomerForBooking({ given_name, phone_number }) {
+  const response = await fetch(`${SQUARE_BASE}/v2/customers`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      given_name: String(given_name || "").trim(),
+      phone_number: String(phone_number || "").trim(),
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  const customer = data.customer || {};
+  return {
+    ok: true,
+    customer: {
+      id: customer.id || "",
+      given_name: customer.given_name || "",
+      family_name: customer.family_name || "",
+      name: `${customer.given_name || ""} ${customer.family_name || ""}`.trim(),
+      phone: customer.phone_number || "",
+    },
+  };
+}
+
+async function createBookingForCustomer({ customer_id, date, time, barber }) {
+  const member = resolveTeamMember(barber);
+  if (!member) {
+    return { ok: false, reason: "unknown_barber", error: `Unknown barber: "${barber}"` };
+  }
+
+  const startAt = `${date}T${time}:00-05:00`;
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      booking: {
+        location_id: LOCATION_ID,
+        start_at: startAt,
+        customer_id,
+        appointment_segments: [
+          {
+            team_member_id: member.id,
+            service_variation_id: SERVICE_VARIATION_ID,
+            service_variation_version: SERVICE_VARIATION_VERSION,
+          },
+        ],
+      },
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  return {
+    ok: true,
+    booking_id: data.booking?.id || "",
+    customer_id,
+    barber: member.name,
+    date,
+    time,
+  };
 }
 
 /**
@@ -647,6 +728,82 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ============================================================================
+  // Tool endpoint: Book Appointment (creates customer when needed)
+  // ============================================================================
+  if (req.method === "POST" && url.pathname === "/api/book-appointment") {
+    try {
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token", error: "Server configuration error: missing SQUARE_TOKEN" });
+      }
+
+      let params;
+      try {
+        params = JSON.parse(await readBody(req) || "{}");
+      } catch {
+        return sendJson(res, 400, { ok: false, reason: "invalid_json", error: "Invalid JSON body" });
+      }
+
+      const customerIdInput = String(params.customer_id || "").trim();
+      const phone = String(params.phone || "").trim();
+      const givenName = String(params.given_name || "").trim();
+      const date = String(params.date || "").trim();
+      const time = String(params.time || "").trim();
+      const barber = String(params.barber || "").trim();
+
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, { ok: false, reason: "invalid_date", error: `Invalid date format: "${date}". Use YYYY-MM-DD.` });
+      }
+
+      if (!time || !/^\d{2}:\d{2}$/.test(time)) {
+        return sendJson(res, 400, { ok: false, reason: "invalid_time", error: `Invalid time format: "${time}". Use HH:MM.` });
+      }
+
+      const member = resolveTeamMember(barber);
+      if (!member) {
+        return sendJson(res, 400, { ok: false, reason: "unknown_barber", error: `Unknown barber: "${barber}". Use Jared or Chris.` });
+      }
+
+      let customerId = customerIdInput;
+      if (!customerId) {
+        if (!givenName || normalizeBarberName(givenName) === "there") {
+          return sendJson(res, 400, { ok: false, reason: "missing_name", error: "given_name is required for new customers" });
+        }
+        if (!phone) {
+          return sendJson(res, 400, { ok: false, reason: "missing_phone", error: "phone is required for new customers" });
+        }
+
+        const createResult = await createCustomerForBooking({
+          given_name: givenName,
+          phone_number: phone,
+        });
+        if (!createResult.ok) {
+          return sendJson(res, 502, { ok: false, reason: createResult.reason, error: createResult.message || "Failed to create customer" });
+        }
+        customerId = createResult.customer.id;
+      }
+
+      const bookingResult = await createBookingForCustomer({
+        customer_id: customerId,
+        date,
+        time,
+        barber: member.name,
+      });
+      if (!bookingResult.ok) {
+        return sendJson(res, 502, { ok: false, reason: bookingResult.reason, error: bookingResult.message || bookingResult.error || "Failed to create booking" });
+      }
+
+      return sendJson(res, 201, {
+        ok: true,
+        booking_id: bookingResult.booking_id,
+        customer_id: bookingResult.customer_id,
+      });
+    } catch (error) {
+      console.error(`[${new Date().toISOString()}] book-appointment error:`, error);
+      return sendJson(res, 500, { ok: false, reason: "server_error", error: "Failed to book appointment" });
+    }
+  }
+
   // Health check
   if (req.method === "GET" && url.pathname === "/health") {
     return sendJson(res, 200, { status: "ok", timestamp: new Date().toISOString() });
@@ -665,6 +822,7 @@ server.listen(PORT, () => {
   console.log(`\n📡 Endpoints:`);
   console.log(`   POST /api/initiation   (ElevenLabs initiation webhook)`);
   console.log(`   GET  /api/check-slot   (Fallback availability tool)`);
+  console.log(`   POST /api/book-appointment (Booking tool)`);
   console.log(`   GET  /health           (Health check)`);
   console.log(`\n🔧 Configuration:`);
   console.log(`   SQUARE_TOKEN: ${SQUARE_TOKEN ? "✓ set" : "✗ missing"}`);
@@ -676,5 +834,8 @@ server.listen(PORT, () => {
   console.log(`\n🛠️  checkSlot tool (fallback for dates beyond 5-day window):`);
   console.log(`   Input:  { date }`);
   console.log(`   Output: merged availability (updates agent's availability variable)`);
+  console.log(`\n🛠️  bookAppointment tool:`);
+  console.log(`   Input:  { customer_id, phone, given_name?, date, time, barber }`);
+  console.log(`   Output: { ok, booking_id, customer_id }`);
   console.log(`\n💡 Expose with: cloudflared tunnel --url http://localhost:${PORT}\n`);
 });
