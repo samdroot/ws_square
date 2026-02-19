@@ -28,6 +28,9 @@ const TEAM_MEMBERS = [
 const OFFICE_START_HOUR = 0;
 const OFFICE_END_HOUR = 23;
 
+// Module-level availability cache (updated at initiation, used by checkSlot)
+let baseAvailability = null;
+
 // ============================================================================
 // Helper Functions
 // ============================================================================
@@ -543,6 +546,8 @@ const server = http.createServer(async (req, res) => {
       // Wait for availability data
       availability = await availabilityPromise;
       if (availability) {
+        // Store in module-level cache for checkSlot to use
+        baseAvailability = availability;
         const totalSlots = Object.values(availability.days).flatMap(d => Object.values(d || {}).flat()).length;
         console.log(`[${new Date().toISOString()}] Fetched availability: ${Object.keys(availability.days).length} days, ${totalSlots} total slots`);
       }
@@ -574,66 +579,67 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ============================================================================
-  // Tool endpoint: Check Slot Availability
+  // Tool endpoint: Check Slot Availability (returns merged availability)
   // ============================================================================
   if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/check-slot") {
     try {
-      // Support both GET (query params) and POST (body)
-      let params;
-      if (req.method === "GET") {
-        params = {
-          date: url.searchParams.get("date") || "",
-          time: url.searchParams.get("time") || "",
-          barber: url.searchParams.get("barber") || "",
-        };
-      } else {
-        const body = await readBody(req);
-        params = JSON.parse(body || "{}");
-      }
+      // Get date parameter
+      const date = req.method === "GET" 
+        ? (url.searchParams.get("date") || "").trim()
+        : (JSON.parse(await readBody(req) || "{}").date || "").trim();
       
-      console.log(`[${new Date().toISOString()}] check-slot request:`, JSON.stringify(params));
+      console.log(`[${new Date().toISOString()}] check-slot request: date=${date}`);
 
-      // Extract and validate parameters
-      const date = (params.date || "").trim();
-      const time = (params.time || "").trim();
-      const barberInput = (params.barber || "").trim();
-
-      // Validate date format (YYYY-MM-DD) - LLM handles natural language conversion
+      // Validate date format (YYYY-MM-DD)
       if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         return sendJson(res, 400, {
           error: `Invalid date format: "${date}". Use YYYY-MM-DD format.`,
         });
       }
 
-      // Validate time format (HH:MM)
-      if (!time || !/^\d{2}:\d{2}$/.test(time)) {
-        return sendJson(res, 400, {
-          error: `Invalid time format: "${time}". Use HH:MM format.`,
-        });
-      }
-
-      // Resolve barber (default to "any")
-      let barber = "any";
-      if (barberInput) {
-        const member = resolveTeamMember(barberInput);
-        if (!member) {
-          return sendJson(res, 400, {
-            error: `Unknown barber: "${barberInput}". Available: Jared, Chris.`,
-          });
-        }
-        barber = member.name;
-      }
-
       if (!SQUARE_TOKEN) {
         return sendJson(res, 500, { error: "Server configuration error: missing SQUARE_TOKEN" });
       }
 
-      // Single API call - check availability and get alternatives
-      console.log(`[${new Date().toISOString()}] Checking availability for ${date} ${time} (barber: ${barber})`);
-      const response = await checkSlotAvailability({ date, time, barber });
+      // Fetch availability for the requested day (all barbers)
+      console.log(`[${new Date().toISOString()}] Fetching availability for ${date}`);
+      const dayData = {};
+      for (const member of TEAM_MEMBERS) {
+        try {
+          dayData[member.name] = await searchBarberAvailability(date, member.id);
+        } catch (err) {
+          console.error(`[${new Date().toISOString()}] Error fetching ${member.name} availability:`, err.message);
+          dayData[member.name] = [];
+        }
+      }
 
-      console.log(`[${new Date().toISOString()}] check-slot response:`, JSON.stringify(response));
-      return sendJson(res, 200, response);
+      // Get base availability (from most recent initiation, or fetch fresh if not available)
+      let base = baseAvailability;
+      if (!base) {
+        console.log(`[${new Date().toISOString()}] No cached availability, fetching fresh base`);
+        base = await fetchAvailabilityForDays(5);
+        baseAvailability = base;
+      }
+
+      // Merge: base availability + new day
+      const merged = {
+        tz: base.tz,
+        slot_minutes: base.slot_minutes,
+        as_of: getEstTimestamp(),
+        days: {
+          ...base.days,
+          [date]: dayData,
+        },
+      };
+
+      // Update the cached base availability with the new day
+      baseAvailability = merged;
+
+      const totalSlots = Object.values(merged.days).flatMap(d => Object.values(d || {}).flat()).length;
+      console.log(`[${new Date().toISOString()}] check-slot response: ${Object.keys(merged.days).length} days, ${totalSlots} total slots`);
+      console.log(`[${new Date().toISOString()}] New day ${date}:`, JSON.stringify(dayData));
+      
+      return sendJson(res, 200, merged);
 
     } catch (error) {
       console.error(`[${new Date().toISOString()}] check-slot error:`, error);
@@ -658,7 +664,7 @@ server.listen(PORT, () => {
   console.log(`\n🚀 Voice Agent Server running on http://localhost:${PORT}`);
   console.log(`\n📡 Endpoints:`);
   console.log(`   POST /api/initiation   (ElevenLabs initiation webhook)`);
-  console.log(`   POST /api/check-slot   (Check availability tool)`);
+  console.log(`   GET  /api/check-slot   (Fallback availability tool)`);
   console.log(`   GET  /health           (Health check)`);
   console.log(`\n🔧 Configuration:`);
   console.log(`   SQUARE_TOKEN: ${SQUARE_TOKEN ? "✓ set" : "✗ missing"}`);
@@ -667,8 +673,8 @@ server.listen(PORT, () => {
   console.log(`   - customer_name, customer_phone, customer_id, customer_status`);
   console.log(`   - appointments_list`);
   console.log(`   - availability (5-day availability for all barbers)`);
-  console.log(`\n🛠️  checkSlot tool:`);
-  console.log(`   Input:  { date, time, barber? }`);
-  console.log(`   Output: { date, time, barber, available, alternatives }`);
+  console.log(`\n🛠️  checkSlot tool (fallback for dates beyond 5-day window):`);
+  console.log(`   Input:  { date }`);
+  console.log(`   Output: merged availability (updates agent's availability variable)`);
   console.log(`\n💡 Expose with: cloudflared tunnel --url http://localhost:${PORT}\n`);
 });

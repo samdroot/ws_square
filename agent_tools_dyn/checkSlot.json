@@ -1,7 +1,7 @@
 {
   "type": "webhook",
   "name": "checkSlot",
-  "description": "Check if a specific date/time is available for booking. Returns availability and nearby alternatives.",
+  "description": "FALLBACK ONLY - Use when date is NOT in pre-loaded availability. Fetches full-day availability for the requested date and updates the availability data. Only provide the date parameter.",
   "disable_interruptions": false,
   "force_pre_tool_speech": "auto",
   "tool_call_sound": null,
@@ -9,41 +9,19 @@
   "tool_error_handling_mode": "auto",
   "execution_mode": "immediate",
   "api_schema": {
-    "url": "https://classified-idaho-christ-book.trycloudflare.com/api/check-slot?date={date}&time={time}&barber={barber}",
+    "url": "https://classified-idaho-christ-book.trycloudflare.com/api/check-slot?date={date}",
     "method": "GET",
     "path_params_schema": [
       {
         "id": "date",
         "type": "string",
         "value_type": "llm_prompt",
-        "description": "Date in YYYY-MM-DD format (e.g. '2026-02-20')",
+        "description": "Date in YYYY-MM-DD format (e.g. '2026-02-20'). Convert natural language dates using system time.",
         "dynamic_variable": "",
         "constant_value": "",
         "enum": null,
         "is_system_provided": false,
         "required": true
-      },
-      {
-        "id": "time",
-        "type": "string",
-        "value_type": "llm_prompt",
-        "description": "Time in HH:MM 24-hour format (e.g. '14:00' for 2 PM)",
-        "dynamic_variable": "",
-        "constant_value": "",
-        "enum": null,
-        "is_system_provided": false,
-        "required": true
-      },
-      {
-        "id": "barber",
-        "type": "string",
-        "value_type": "llm_prompt",
-        "description": "Optional barber preference: 'Jared', 'Chris', or leave empty for any",
-        "dynamic_variable": "",
-        "constant_value": "",
-        "enum": null,
-        "is_system_provided": false,
-        "required": false
       }
     ],
     "query_params_schema": [],
@@ -51,7 +29,12 @@
     "request_headers": [],
     "auth_connection": null
   },
-  "assignments": [],
+  "assignments": [
+    {
+      "dynamic_variable": "availability",
+      "value_path": "."
+    }
+  ],
   "response_timeout_secs": 20,
   "dynamic_variables": {
     "dynamic_variable_placeholders": {}
