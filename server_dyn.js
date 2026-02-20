@@ -20,6 +20,8 @@ const SQUARE_BASE = "https://connect.squareup.com";
 const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
 const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
 const SERVICE_VARIATION_VERSION = Number(process.env.SERVICE_VARIATION_VERSION || "1770508501287");
+const MASTER_CACHE_DAYS = 10;
+const INITIAL_EXPOSED_DAYS = 5;
 
 // Team members for barber name lookup
 const TEAM_MEMBERS = [
@@ -31,8 +33,14 @@ const TEAM_MEMBERS = [
 const OFFICE_START_HOUR = 0;
 const OFFICE_END_HOUR = 23;
 
-// Module-level availability cache (updated at initiation, used by checkSlot)
+// Module-level availability cache sent to agent (initially 5 days, can grow during call)
 let baseAvailability = null;
+
+// Master server cache for next two weeks (single source of truth on server)
+let masterAvailabilityCache = null;
+
+// Dates currently exposed to the agent in {{availability}}
+let exposedAvailabilityDates = new Set();
 
 // ============================================================================
 // Helper Functions
@@ -115,6 +123,29 @@ function getEstTimestamp() {
   const estOffset = -5 * 60;
   const estNow = new Date(now.getTime() + (estOffset - now.getTimezoneOffset()) * 60000);
   return estNow.toISOString().replace("Z", "-05:00");
+}
+
+function resetExposedDates() {
+  exposedAvailabilityDates = new Set(getNextDays(INITIAL_EXPOSED_DAYS));
+}
+
+function buildAvailabilityFromMaster() {
+  if (!masterAvailabilityCache) return null;
+
+  const days = {};
+  const sortedDates = Array.from(exposedAvailabilityDates).sort((a, b) => a.localeCompare(b));
+  for (const date of sortedDates) {
+    if (masterAvailabilityCache.days?.[date]) {
+      days[date] = masterAvailabilityCache.days[date];
+    }
+  }
+
+  return {
+    tz: masterAvailabilityCache.tz,
+    slot_minutes: masterAvailabilityCache.slot_minutes,
+    as_of: getEstTimestamp(),
+    days,
+  };
 }
 
 // ============================================================================
@@ -645,13 +676,23 @@ const server = http.createServer(async (req, res) => {
       let appointmentsList = "No upcoming appointments.";
       let availability = null;
 
-      // Pre-fetch availability for the next 5 days (runs in parallel with customer lookup)
-      const availabilityPromise = SQUARE_TOKEN 
-        ? fetchAvailabilityForDays(5).catch((err) => {
-            console.error(`[${new Date().toISOString()}] Failed to fetch availability:`, err.message);
-            return null;
-          })
-        : Promise.resolve(null);
+      // Get availability from master cache (or warm it if needed)
+      const availabilityPromise = (async () => {
+        if (!SQUARE_TOKEN) return null;
+
+        // Warm master cache on-demand if startup warm failed/not finished
+        if (!masterAvailabilityCache) {
+          console.log(`[${new Date().toISOString()}] Master cache not ready, warming ${MASTER_CACHE_DAYS}-day cache`);
+          masterAvailabilityCache = await fetchAvailabilityForDays(MASTER_CACHE_DAYS);
+        }
+
+        // At call start, always expose only the next 5 days
+        resetExposedDates();
+        return buildAvailabilityFromMaster();
+      })().catch((err) => {
+        console.error(`[${new Date().toISOString()}] Failed to get cached availability:`, err.message);
+        return null;
+      });
 
       // Look up customer if we have a phone number
       if (callerPhone && SQUARE_TOKEN) {
@@ -684,7 +725,7 @@ const server = http.createServer(async (req, res) => {
       // Wait for availability data
       availability = await availabilityPromise;
       if (availability) {
-        // Store in module-level cache for checkSlot to use
+        // Store currently exposed availability
         baseAvailability = availability;
         const totalSlots = Object.values(availability.days).flatMap(d => Object.values(d || {}).flat()).length;
         console.log(`[${new Date().toISOString()}] Fetched availability: ${Object.keys(availability.days).length} days, ${totalSlots} total slots`);
@@ -739,43 +780,45 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 500, { error: "Server configuration error: missing SQUARE_TOKEN" });
       }
 
-      // Fetch availability for the requested day (all barbers)
-      console.log(`[${new Date().toISOString()}] Fetching availability for ${date}`);
-      const dayData = {};
-      for (const member of TEAM_MEMBERS) {
-        try {
-          dayData[member.name] = await searchBarberAvailability(date, member.id);
-        } catch (err) {
-          console.error(`[${new Date().toISOString()}] Error fetching ${member.name} availability:`, err.message);
-          dayData[member.name] = [];
+      // Ensure master cache exists
+      if (!masterAvailabilityCache) {
+        console.log(`[${new Date().toISOString()}] Master cache not ready, warming ${MASTER_CACHE_DAYS}-day cache`);
+        masterAvailabilityCache = await fetchAvailabilityForDays(MASTER_CACHE_DAYS);
+        if (exposedAvailabilityDates.size === 0) {
+          resetExposedDates();
         }
       }
 
-      // Get base availability (from most recent initiation, or fetch fresh if not available)
-      let base = baseAvailability;
-      if (!base) {
-        console.log(`[${new Date().toISOString()}] No cached availability, fetching fresh base`);
-        base = await fetchAvailabilityForDays(5);
-        baseAvailability = base;
+      // If date is outside master cache, fetch once from Square and append to master cache
+      if (!masterAvailabilityCache.days?.[date]) {
+        console.log(`[${new Date().toISOString()}] Date ${date} outside master cache, fetching from Square`);
+        const dayData = {};
+        for (const member of TEAM_MEMBERS) {
+          try {
+            dayData[member.name] = await searchBarberAvailability(date, member.id);
+          } catch (err) {
+            console.error(`[${new Date().toISOString()}] Error fetching ${member.name} availability:`, err.message);
+            dayData[member.name] = [];
+          }
+        }
+        masterAvailabilityCache.days[date] = dayData;
+      } else {
+        console.log(`[${new Date().toISOString()}] Using master cache for ${date}`);
       }
 
-      // Merge: base availability + new day
-      const merged = {
-        tz: base.tz,
-        slot_minutes: base.slot_minutes,
-        as_of: getEstTimestamp(),
-        days: {
-          ...base.days,
-          [date]: dayData,
-        },
-      };
+      // Expand exposed dates for this call/context
+      exposedAvailabilityDates.add(date);
+      const merged = buildAvailabilityFromMaster();
+      if (!merged) {
+        return sendJson(res, 500, { error: "Failed to build availability from cache" });
+      }
 
-      // Update the cached base availability with the new day
+      // Keep exposed availability as base
       baseAvailability = merged;
 
       const totalSlots = Object.values(merged.days).flatMap(d => Object.values(d || {}).flat()).length;
       console.log(`[${new Date().toISOString()}] check-slot response: ${Object.keys(merged.days).length} days, ${totalSlots} total slots`);
-      console.log(`[${new Date().toISOString()}] New day ${date}:`, JSON.stringify(dayData));
+      console.log(`[${new Date().toISOString()}] Exposed dates:`, JSON.stringify(Array.from(exposedAvailabilityDates)));
       
       return sendJson(res, 200, merged);
 
@@ -940,7 +983,7 @@ const server = http.createServer(async (req, res) => {
 // Start server
 // ============================================================================
 
-server.listen(PORT, () => {
+server.listen(PORT, async () => {
   console.log(`\n🚀 Voice Agent Server running on http://localhost:${PORT}`);
   console.log(`\n📡 Endpoints:`);
   console.log(`   POST /api/initiation   (ElevenLabs initiation webhook)`);
@@ -965,4 +1008,17 @@ server.listen(PORT, () => {
   console.log(`   Input:  { action, booking_id, date?, time?, barber? }`);
   console.log(`   Output: { ok, booking_id }`);
   console.log(`\n💡 Expose with: cloudflared tunnel --url http://localhost:${PORT}\n`);
+
+  // Warm 14-day master availability cache at startup
+  if (SQUARE_TOKEN) {
+    try {
+      console.log(`[${new Date().toISOString()}] Warming ${MASTER_CACHE_DAYS}-day availability cache...`);
+      masterAvailabilityCache = await fetchAvailabilityForDays(MASTER_CACHE_DAYS);
+      resetExposedDates();
+      const totalSlots = Object.values(masterAvailabilityCache.days).flatMap(d => Object.values(d || {}).flat()).length;
+      console.log(`[${new Date().toISOString()}] Master cache ready: ${Object.keys(masterAvailabilityCache.days).length} days, ${totalSlots} total slots`);
+    } catch (error) {
+      console.error(`[${new Date().toISOString()}] Failed to warm master cache:`, error.message);
+    }
+  }
 });
