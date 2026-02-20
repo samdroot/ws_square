@@ -1,7 +1,7 @@
 {
   "type": "webhook",
   "name": "checkSlot",
-  "description": "FALLBACK ONLY - Use when date is NOT in pre-loaded availability. Fetches full-day availability for the requested date and updates the availability data. Only provide the date parameter.",
+  "description": "FALLBACK ONLY. Call ONLY if the resolved date key is NOT present in availability.days. MUST NOT call if the date key already exists. This tool expands availability.days by adding the requested date.",
   "disable_interruptions": false,
   "force_pre_tool_speech": "auto",
   "tool_call_sound": null,
