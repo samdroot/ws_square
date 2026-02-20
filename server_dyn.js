@@ -5,6 +5,7 @@
  * - POST /api/initiation  - ElevenLabs conversation initiation webhook
  * - GET  /api/check-slot  - Check/fetch appointment availability
  * - POST /api/book-appointment - Create booking (and customer if needed)
+ * - POST /api/modify-booking - Cancel or reschedule booking
  */
 
 import http from "node:http";
@@ -258,6 +259,62 @@ async function createBookingForCustomer({ customer_id, date, time, barber }) {
     date,
     time,
   };
+}
+
+async function cancelBookingById(bookingId) {
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings/${bookingId}/cancel`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  return { ok: true, booking_id: data.booking?.id || bookingId };
+}
+
+async function rescheduleBookingById({ booking_id, date, time, barber }) {
+  const member = resolveTeamMember(barber);
+  if (!member) {
+    return { ok: false, reason: "unknown_barber", error: `Unknown barber: "${barber}"` };
+  }
+
+  const startAt = `${date}T${time}:00-05:00`;
+  const response = await fetch(`${SQUARE_BASE}/v2/bookings/${booking_id}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${SQUARE_TOKEN}`,
+      "Square-Version": SQUARE_VERSION,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      booking: {
+        start_at: startAt,
+        appointment_segments: [
+          {
+            team_member_id: member.id,
+            service_variation_id: SERVICE_VARIATION_ID,
+            service_variation_version: SERVICE_VARIATION_VERSION,
+          },
+        ],
+      },
+    }),
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    const message = data?.errors?.[0]?.detail || "Square API error";
+    return { ok: false, reason: "square_error", message };
+  }
+
+  return { ok: true, booking_id: data.booking?.id || booking_id };
 }
 
 /**
@@ -804,6 +861,72 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ============================================================================
+  // Tool endpoint: Modify Booking (cancel or reschedule)
+  // ============================================================================
+  if (req.method === "POST" && url.pathname === "/api/modify-booking") {
+    try {
+      if (!SQUARE_TOKEN) {
+        return sendJson(res, 500, { ok: false, reason: "missing_token", error: "Server configuration error: missing SQUARE_TOKEN" });
+      }
+
+      let params;
+      try {
+        params = JSON.parse(await readBody(req) || "{}");
+      } catch {
+        return sendJson(res, 400, { ok: false, reason: "invalid_json", error: "Invalid JSON body" });
+      }
+
+      const action = String(params.action || "").trim().toLowerCase();
+      const bookingId = String(params.booking_id || "").trim();
+      const date = String(params.date || "").trim();
+      const time = String(params.time || "").trim();
+      const barber = String(params.barber || "").trim();
+
+      if (!bookingId) {
+        return sendJson(res, 400, { ok: false, reason: "missing_booking_id", error: "booking_id is required" });
+      }
+
+      if (action !== "cancel" && action !== "reschedule") {
+        return sendJson(res, 400, { ok: false, reason: "invalid_action", error: "action must be 'cancel' or 'reschedule'" });
+      }
+
+      if (action === "cancel") {
+        const cancelResult = await cancelBookingById(bookingId);
+        if (!cancelResult.ok) {
+          return sendJson(res, 502, { ok: false, reason: cancelResult.reason, error: cancelResult.message || "Failed to cancel booking" });
+        }
+        return sendJson(res, 200, { ok: true, booking_id: cancelResult.booking_id });
+      }
+
+      // Reschedule action
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        return sendJson(res, 400, { ok: false, reason: "invalid_date", error: `Invalid date format: "${date}". Use YYYY-MM-DD.` });
+      }
+      if (!time || !/^\d{2}:\d{2}$/.test(time)) {
+        return sendJson(res, 400, { ok: false, reason: "invalid_time", error: `Invalid time format: "${time}". Use HH:MM.` });
+      }
+      if (!barber) {
+        return sendJson(res, 400, { ok: false, reason: "missing_barber", error: "barber is required for reschedule" });
+      }
+
+      const rescheduleResult = await rescheduleBookingById({
+        booking_id: bookingId,
+        date,
+        time,
+        barber,
+      });
+      if (!rescheduleResult.ok) {
+        return sendJson(res, 502, { ok: false, reason: rescheduleResult.reason, error: rescheduleResult.message || rescheduleResult.error || "Failed to reschedule booking" });
+      }
+
+      return sendJson(res, 200, { ok: true, booking_id: rescheduleResult.booking_id });
+    } catch (error) {
+      console.error(`[${new Date().toISOString()}] modify-booking error:`, error);
+      return sendJson(res, 500, { ok: false, reason: "server_error", error: "Failed to modify booking" });
+    }
+  }
+
   // Health check
   if (req.method === "GET" && url.pathname === "/health") {
     return sendJson(res, 200, { status: "ok", timestamp: new Date().toISOString() });
@@ -823,6 +946,7 @@ server.listen(PORT, () => {
   console.log(`   POST /api/initiation   (ElevenLabs initiation webhook)`);
   console.log(`   GET  /api/check-slot   (Fallback availability tool)`);
   console.log(`   POST /api/book-appointment (Booking tool)`);
+  console.log(`   POST /api/modify-booking (Modify booking tool)`);
   console.log(`   GET  /health           (Health check)`);
   console.log(`\n🔧 Configuration:`);
   console.log(`   SQUARE_TOKEN: ${SQUARE_TOKEN ? "✓ set" : "✗ missing"}`);
@@ -837,5 +961,8 @@ server.listen(PORT, () => {
   console.log(`\n🛠️  bookAppointment tool:`);
   console.log(`   Input:  { customer_id, phone, given_name?, date, time, barber }`);
   console.log(`   Output: { ok, booking_id, customer_id }`);
+  console.log(`\n🛠️  modifyBooking tool:`);
+  console.log(`   Input:  { action, booking_id, date?, time?, barber? }`);
+  console.log(`   Output: { ok, booking_id }`);
   console.log(`\n💡 Expose with: cloudflared tunnel --url http://localhost:${PORT}\n`);
 });

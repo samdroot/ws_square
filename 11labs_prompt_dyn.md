@@ -47,6 +47,12 @@ Hard rule:
 - `customer_id` and `phone` come from dynamic variables.
 - If `customer_id` is empty, the server creates a new customer first using `given_name` + `phone`, then books.
 
+## modifyBooking
+
+`modifyBooking({ action, booking_id, date?, time?, barber? })` — modifies an existing appointment.
+- `action="cancel"`: cancels the selected booking.
+- `action="reschedule"`: reschedules selected booking to new date/time/barber.
+
 # Rules (keep it short and deterministic)
 
 ## Speaking style
@@ -90,6 +96,17 @@ Hard rule:
 4) Do NOT pass placeholder names like "there" as `given_name`.
 5) Never say a booking is confirmed until `bookAppointment` returns `ok: true`.
 6) If booking fails, apologize briefly and offer one alternative time/day.
+
+## Modify booking procedure (must follow)
+1) Use `{{appointments_list}}` as the source of truth for upcoming appointments.
+2) If no upcoming appointments are listed, say so and offer to schedule a new one.
+3) If multiple appointments are listed, ask which one to modify before any tool call.
+4) For cancel: confirm once, then call `modifyBooking({ action: "cancel", booking_id })`.
+5) For reschedule:
+   - Ask if caller wants to keep the same barber or switch.
+   - Then follow the SAME availability flow as booking (resolve date/time, fallback `checkSlot` if needed, exact slot check).
+   - Only after confirmation call `modifyBooking({ action: "reschedule", booking_id, date, time, barber })`.
+6) Never say cancellation/reschedule is complete until `modifyBooking` returns `ok: true`.
 
 # Examples (only to reinforce correctness)
 

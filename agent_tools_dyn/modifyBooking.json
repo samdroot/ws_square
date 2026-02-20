@@ -1,0 +1,93 @@
+{
+  "type": "webhook",
+  "name": "modifyBooking",
+  "description": "Modify an existing appointment. Use action='cancel' to cancel, or action='reschedule' with date/time/barber to move the appointment.",
+  "disable_interruptions": false,
+  "force_pre_tool_speech": "auto",
+  "tool_call_sound": null,
+  "tool_call_sound_behavior": "auto",
+  "tool_error_handling_mode": "auto",
+  "execution_mode": "immediate",
+  "api_schema": {
+    "url": "https://classified-idaho-christ-book.trycloudflare.com/api/modify-booking",
+    "method": "POST",
+    "path_params_schema": [],
+    "query_params_schema": [],
+    "request_body_schema": {
+      "id": "body",
+      "type": "object",
+      "description": "Modify one booking. booking_id is required. For reschedule, provide date/time/barber.",
+      "properties": [
+        {
+          "id": "action",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Modification action: 'cancel' or 'reschedule'.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": [
+            "cancel",
+            "reschedule"
+          ],
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "booking_id",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "The appointment ID selected from pre-loaded appointments list.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": true
+        },
+        {
+          "id": "date",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "New appointment date for reschedule in YYYY-MM-DD format.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        },
+        {
+          "id": "time",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "New appointment time for reschedule in HH:MM 24-hour format.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        },
+        {
+          "id": "barber",
+          "type": "string",
+          "value_type": "llm_prompt",
+          "description": "Barber for reschedule: Jared or Chris.",
+          "dynamic_variable": "",
+          "constant_value": "",
+          "enum": null,
+          "is_system_provided": false,
+          "required": false
+        }
+      ],
+      "required": false,
+      "value_type": "llm_prompt"
+    },
+    "request_headers": [],
+    "auth_connection": null
+  },
+  "assignments": [],
+  "response_timeout_secs": 20,
+  "dynamic_variables": {
+    "dynamic_variable_placeholders": {
+      "booking_id": "placeholder-booking-id"
+    }
+  }
+}
