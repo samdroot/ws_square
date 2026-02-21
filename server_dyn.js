@@ -406,20 +406,26 @@ async function fetchAvailabilityForDays(numDays = 5) {
 
   // Fetch all days in parallel
   const dayPromises = days.map(async (date) => {
-    const dayData = {};
-    
-    // Fetch all barbers for this day in parallel
-    const barberPromises = TEAM_MEMBERS.map(async (member) => {
-      try {
-        const times = await searchBarberAvailability(date, member.id);
-        dayData[member.name] = times;
-      } catch (error) {
-        console.error(`[${new Date().toISOString()}] Error fetching availability for ${member.name} on ${date}:`, error.message);
-        dayData[member.name] = [];
-      }
-    });
-    
-    await Promise.all(barberPromises);
+    // Fetch all barbers for this day in parallel.
+    // IMPORTANT: do not mutate dayData during parallel requests, otherwise the
+    // JSON key insertion order can vary depending on which request finishes first.
+    const entries = await Promise.all(
+      TEAM_MEMBERS.map(async (member) => {
+        try {
+          const times = await searchBarberAvailability(date, member.id);
+          return [member.name, times];
+        } catch (error) {
+          console.error(
+            `[${new Date().toISOString()}] Error fetching availability for ${member.name} on ${date}:`,
+            error.message
+          );
+          return [member.name, []];
+        }
+      })
+    );
+
+    // Build object in deterministic TEAM_MEMBERS order
+    const dayData = Object.fromEntries(entries);
     return { date, dayData };
   });
 
