@@ -1,0 +1,58 @@
+{
+  "type": "webhook",
+  "name": "checkSlot",
+  "description": "Check if a specific time slot is available. Returns a definitive yes/no and nearby alternatives for all barbers. Call this for ANY specific date+time availability question. Do NOT guess availability from context — always use this tool.",
+  "disable_interruptions": false,
+  "force_pre_tool_speech": "auto",
+  "tool_call_sound": null,
+  "tool_call_sound_behavior": "auto",
+  "tool_error_handling_mode": "auto",
+  "execution_mode": "immediate",
+  "api_schema": {
+    "url": "https://classified-idaho-christ-book.trycloudflare.com/api/check-slot?date={date}&time={time}&barber={barber}",
+    "method": "GET",
+    "path_params_schema": [
+      {
+        "id": "date",
+        "type": "string",
+        "value_type": "llm_prompt",
+        "description": "Date in YYYY-MM-DD format. Convert spoken dates (today, tomorrow, this Friday) using system time.",
+        "dynamic_variable": "",
+        "constant_value": "",
+        "enum": null,
+        "is_system_provided": false,
+        "required": true
+      },
+      {
+        "id": "time",
+        "type": "string",
+        "value_type": "llm_prompt",
+        "description": "Time in HH:MM 24-hour format. Convert spoken times: noon=12:00, 2pm=14:00, 2:30=14:30, 8 o'clock morning=08:00.",
+        "dynamic_variable": "",
+        "constant_value": "",
+        "enum": null,
+        "is_system_provided": false,
+        "required": true
+      },
+      {
+        "id": "barber",
+        "type": "string",
+        "value_type": "llm_prompt",
+        "description": "Barber name (Jared or Chris). Leave empty if caller has no preference.",
+        "dynamic_variable": "",
+        "constant_value": "",
+        "enum": null,
+        "is_system_provided": false,
+        "required": false
+      }
+    ],
+    "query_params_schema": [],
+    "request_body_schema": null,
+    "request_headers": [],
+    "auth_connection": null
+  },
+  "response_timeout_secs": 20,
+  "dynamic_variables": {
+    "dynamic_variable_placeholders": {}
+  }
+}
