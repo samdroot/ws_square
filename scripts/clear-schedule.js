@@ -23,22 +23,44 @@ async function getBookingsFromToday() {
   const params = new URLSearchParams();
   params.set("location_id", LOCATION_ID);
   params.set("start_at_min", `${today}T00:00:00-05:00`);
+  params.set("limit", "200");
 
-  const response = await fetch(`${SQUARE_BASE}/v2/bookings?${params}`, {
-    headers: {
-      Authorization: `Bearer ${SQUARE_TOKEN}`,
-      "Square-Version": SQUARE_VERSION,
-    },
-  });
+  const allBookings = [];
+  let cursor;
+  let page = 0;
 
-  const data = await response.json();
-  if (!response.ok) {
-    console.error("Error fetching bookings:", data.errors?.[0]?.detail);
-    return [];
+  while (true) {
+    if (cursor) {
+      params.set("cursor", cursor);
+    } else {
+      params.delete("cursor");
+    }
+
+    const response = await fetch(`${SQUARE_BASE}/v2/bookings?${params.toString()}`, {
+      headers: {
+        Authorization: `Bearer ${SQUARE_TOKEN}`,
+        "Square-Version": SQUARE_VERSION,
+      },
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      console.error("Error fetching bookings:", data.errors?.[0]?.detail);
+      return [];
+    }
+
+    page++;
+    const bookingsPage = Array.isArray(data.bookings) ? data.bookings : [];
+    allBookings.push(...bookingsPage);
+
+    cursor = data.cursor;
+    if (!cursor) break;
   }
 
+  console.log(`Fetched ${allBookings.length} bookings from ${page} page(s).`);
+
   // Filter out already cancelled bookings
-  const bookings = (data.bookings || []).filter(
+  const bookings = allBookings.filter(
     (b) => b.status !== "CANCELLED_BY_SELLER" && b.status !== "CANCELLED_BY_CUSTOMER"
   );
 

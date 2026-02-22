@@ -130,9 +130,9 @@ async function main() {
 
   console.log(DRY_RUN ? "=== DRY RUN ===" : "=== POPULATING SCHEDULE ===");
   console.log(`Utilization: ${(UTILIZATION * 100).toFixed(0)}%`);
-  console.log(`Days: 5\n`);
+  console.log(`Days: 7\n`);
 
-  const days = getNextDays(5);
+  const days = getNextDays(7);
   let totalBooked = 0;
   let totalSlots = 0;
   let errors = 0;
