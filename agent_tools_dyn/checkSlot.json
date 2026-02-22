@@ -1,7 +1,7 @@
 {
   "type": "webhook",
   "name": "checkSlot",
-  "description": "FALLBACK ONLY. Call ONLY if the resolved date key is NOT present in availability.days. MUST NOT call if the date key already exists. This tool expands availability.days by adding the requested date.",
+  "description": "FALLBACK ONLY. Call ONLY when the resolved date is OUTSIDE availability.window_start to availability.window_end. If the date is inside that range, answer from availability.days — do NOT call this tool. This tool fetches and adds dates beyond the preloaded window.",
   "disable_interruptions": false,
   "force_pre_tool_speech": "auto",
   "tool_call_sound": null,

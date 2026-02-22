@@ -140,10 +140,16 @@ function buildAvailabilityFromMaster() {
     }
   }
 
+  const includedDates = Object.keys(days).sort((a, b) => a.localeCompare(b));
+  const today = getNextDays(1)[0];
+
   return {
     tz: masterAvailabilityCache.tz,
     slot_minutes: masterAvailabilityCache.slot_minutes,
     as_of: getEstTimestamp(),
+    today,
+    window_start: includedDates[0] || today,
+    window_end: includedDates[includedDates.length - 1] || today,
     days,
   };
 }
