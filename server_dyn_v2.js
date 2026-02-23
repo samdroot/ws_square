@@ -125,11 +125,9 @@ function buildAvailabilitySummary() {
   if (!masterAvailabilityCache) return null;
 
   const today = getNextDays(1)[0];
-  const currentTime = getEstTimeHHMM();
   const sortedDates = Object.keys(masterAvailabilityCache.days || {}).sort();
 
   const day_summary = {};
-  const nextPerBarber = {};
 
   for (const date of sortedDates) {
     const dayData = masterAvailabilityCache.days[date];
@@ -142,15 +140,6 @@ function buildAvailabilitySummary() {
       const slots = dayData[member.name] || [];
       barberCounts[member.name] = slots.length;
       dayTotal += slots.length;
-
-      if (!nextPerBarber[member.name] && slots.length > 0) {
-        const validSlots = date === today
-          ? slots.filter((t) => t > currentTime)
-          : slots;
-        if (validSlots.length > 0) {
-          nextPerBarber[member.name] = { date, time: validSlots[0] };
-        }
-      }
     }
 
     day_summary[date] = dayTotal === 0 ? "closed" : barberCounts;
@@ -161,16 +150,15 @@ function buildAvailabilitySummary() {
     window_start: sortedDates[0] || today,
     window_end: sortedDates[sortedDates.length - 1] || today,
     day_summary,
-    next_available: nextPerBarber,
   };
 }
 
 /**
- * Compute the N closest times to a requested time for each barber on a given day.
- * Returns { barberName: ["HH:MM", ...], ... } sorted chronologically.
+ * Compute nearby slots for each barber on a given day.
+ * When requestedTime is provided: N closest by proximity, then sorted chronologically.
+ * When requestedTime is null: first N slots chronologically (earliest on that day).
  */
 function computeNearby(dayData, requestedTime) {
-  const reqMin = timeToMinutes(requestedTime);
   const nearby = {};
 
   for (const member of TEAM_MEMBERS) {
@@ -179,10 +167,16 @@ function computeNearby(dayData, requestedTime) {
       nearby[member.name] = [];
       continue;
     }
-    nearby[member.name] = [...slots]
-      .sort((a, b) => Math.abs(timeToMinutes(a) - reqMin) - Math.abs(timeToMinutes(b) - reqMin))
-      .slice(0, NEARBY_COUNT)
-      .sort((a, b) => timeToMinutes(a) - timeToMinutes(b));
+
+    if (requestedTime) {
+      const reqMin = timeToMinutes(requestedTime);
+      nearby[member.name] = [...slots]
+        .sort((a, b) => Math.abs(timeToMinutes(a) - reqMin) - Math.abs(timeToMinutes(b) - reqMin))
+        .slice(0, NEARBY_COUNT)
+        .sort((a, b) => timeToMinutes(a) - timeToMinutes(b));
+    } else {
+      nearby[member.name] = slots.slice(0, NEARBY_COUNT);
+    }
   }
 
   return nearby;
@@ -687,8 +681,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ============================================================================
-  // checkSlot — focused slot check: date + time + optional barber
-  // Returns { date, time, barber, available, nearby }
+  // checkSlot — date (required) + time (optional) + barber (optional)
+  // With time:    returns { date, time, barber, available, nearby }
+  // Without time: returns { date, time:null, barber, available, earliest, nearby }
   // ============================================================================
   if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/check-slot") {
     try {
@@ -704,12 +699,12 @@ const server = http.createServer(async (req, res) => {
         barber = String(body.barber || "").trim();
       }
 
-      console.log(`[${new Date().toISOString()}] check-slot request: date=${date} time=${time} barber=${barber || "(any)"}`);
+      console.log(`[${new Date().toISOString()}] check-slot request: date=${date} time=${time || "(any)"} barber=${barber || "(any)"}`);
 
       if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         return sendJson(res, 400, { error: `Invalid date format: "${date}". Use YYYY-MM-DD.` });
       }
-      if (!time || !/^\d{2}:\d{2}$/.test(time)) {
+      if (time && !/^\d{2}:\d{2}$/.test(time)) {
         return sendJson(res, 400, { error: `Invalid time format: "${time}". Use HH:MM.` });
       }
       if (!SQUARE_TOKEN) {
@@ -718,32 +713,52 @@ const server = http.createServer(async (req, res) => {
 
       await ensureDateInCache(date);
       const dayData = masterAvailabilityCache.days[date];
-
       const targetMember = barber ? resolveTeamMember(barber) : null;
 
-      let available = false;
-      let resolvedBarber = barber || "any";
+      if (time) {
+        // Specific time check
+        let available = false;
+        let resolvedBarber = barber || "any";
 
-      if (targetMember) {
-        const barberSlots = dayData[targetMember.name] || [];
-        available = barberSlots.includes(time);
-        resolvedBarber = targetMember.name;
-      } else {
-        for (const member of TEAM_MEMBERS) {
-          const slots = dayData[member.name] || [];
-          if (slots.includes(time)) {
-            available = true;
-            resolvedBarber = member.name;
-            break;
+        if (targetMember) {
+          available = (dayData[targetMember.name] || []).includes(time);
+          resolvedBarber = targetMember.name;
+        } else {
+          for (const member of TEAM_MEMBERS) {
+            if ((dayData[member.name] || []).includes(time)) {
+              available = true;
+              resolvedBarber = member.name;
+              break;
+            }
           }
         }
+
+        const nearby = computeNearby(dayData, time);
+        const result = { date, time, barber: resolvedBarber, available, nearby };
+        console.log(`[${new Date().toISOString()}] check-slot response:`, JSON.stringify(result));
+        return sendJson(res, 200, result);
+
+      } else {
+        // Day-level query — no specific time
+        const earliest = {};
+        let dayAvailable = false;
+
+        for (const member of TEAM_MEMBERS) {
+          const slots = dayData[member.name] || [];
+          if (slots.length > 0) {
+            earliest[member.name] = slots[0];
+            if (!targetMember || targetMember.name === member.name) {
+              dayAvailable = true;
+            }
+          }
+        }
+
+        const resolvedBarber = targetMember ? targetMember.name : "any";
+        const nearby = computeNearby(dayData, null);
+        const result = { date, time: null, barber: resolvedBarber, available: dayAvailable, earliest, nearby };
+        console.log(`[${new Date().toISOString()}] check-slot response:`, JSON.stringify(result));
+        return sendJson(res, 200, result);
       }
-
-      const nearby = computeNearby(dayData, time);
-
-      const result = { date, time, barber: resolvedBarber, available, nearby };
-      console.log(`[${new Date().toISOString()}] check-slot response:`, JSON.stringify(result));
-      return sendJson(res, 200, result);
 
     } catch (error) {
       console.error(`[${new Date().toISOString()}] check-slot error:`, error);

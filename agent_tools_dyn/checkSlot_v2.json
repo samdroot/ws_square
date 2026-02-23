@@ -1,7 +1,7 @@
 {
   "type": "webhook",
   "name": "checkSlot",
-  "description": "Check if a specific time slot is available. Returns a definitive yes/no and nearby alternatives for all barbers. Call this for ANY specific date+time availability question. Do NOT guess availability from context — always use this tool.",
+  "description": "Check availability for a date. If time is provided, checks that exact slot and returns yes/no. If time is omitted, returns the earliest slots and options for that day. Always returns nearby alternatives for all barbers. Call this for ANY availability question involving times.",
   "disable_interruptions": false,
   "force_pre_tool_speech": "auto",
   "tool_call_sound": null,
@@ -27,12 +27,12 @@
         "id": "time",
         "type": "string",
         "value_type": "llm_prompt",
-        "description": "Time in HH:MM 24-hour format. Convert spoken times: noon=12:00, 2pm=14:00, 2:30=14:30, 8 o'clock morning=08:00.",
+        "description": "Time in HH:MM 24-hour format. Convert spoken times: noon=12:00, 2pm=14:00, 2:30=14:30, 8 o'clock morning=08:00. Leave empty to get the earliest available slots for the day.",
         "dynamic_variable": "",
         "constant_value": "",
         "enum": null,
         "is_system_provided": false,
-        "required": true
+        "required": false
       },
       {
         "id": "barber",
