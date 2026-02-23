@@ -741,12 +741,14 @@ const server = http.createServer(async (req, res) => {
       } else {
         // Day-level query — no specific time
         const earliest = {};
+        const latest = {};
         let dayAvailable = false;
 
         for (const member of TEAM_MEMBERS) {
           const slots = dayData[member.name] || [];
           if (slots.length > 0) {
             earliest[member.name] = slots[0];
+            latest[member.name] = slots[slots.length - 1];
             if (!targetMember || targetMember.name === member.name) {
               dayAvailable = true;
             }
@@ -755,7 +757,7 @@ const server = http.createServer(async (req, res) => {
 
         const resolvedBarber = targetMember ? targetMember.name : "any";
         const nearby = computeNearby(dayData, null);
-        const result = { date, time: null, barber: resolvedBarber, available: dayAvailable, earliest, nearby };
+        const result = { date, time: null, barber: resolvedBarber, available: dayAvailable, earliest, latest, nearby };
         console.log(`[${new Date().toISOString()}] check-slot response:`, JSON.stringify(result));
         return sendJson(res, 200, result);
       }
