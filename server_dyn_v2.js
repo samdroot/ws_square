@@ -21,6 +21,10 @@ const SQUARE_TOKEN = process.env.SQUARE_TOKEN || "";
 const SQUARE_VERSION = process.env.SQUARE_VERSION || "2026-01-22";
 const SQUARE_BASE = "https://connect.squareup.com";
 
+const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY || "";
+const ELEVENLABS_AGENT_ID = process.env.ELEVENLABS_AGENT_ID || "";
+const ELEVENLABS_PHONE_NUMBER_ID = process.env.ELEVENLABS_PHONE_NUMBER_ID || "";
+
 const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
 const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
 const SERVICE_VARIATION_VERSION = Number(process.env.SERVICE_VARIATION_VERSION || "1770508501287");
@@ -909,6 +913,61 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ============================================================================
+  // Outbound Call — trigger an outbound call via ElevenLabs + Twilio
+  // ============================================================================
+  if (req.method === "POST" && url.pathname === "/api/outbound-call") {
+    try {
+      if (!ELEVENLABS_API_KEY || !ELEVENLABS_AGENT_ID || !ELEVENLABS_PHONE_NUMBER_ID) {
+        return sendJson(res, 500, { ok: false, error: "Missing ELEVENLABS_API_KEY, ELEVENLABS_AGENT_ID, or ELEVENLABS_PHONE_NUMBER_ID" });
+      }
+
+      let params;
+      try {
+        params = JSON.parse(await readBody(req) || "{}");
+      } catch {
+        return sendJson(res, 400, { ok: false, error: "Invalid JSON body" });
+      }
+
+      const toNumber = String(params.to_number || "").trim();
+      if (!toNumber) {
+        return sendJson(res, 400, { ok: false, error: "to_number is required" });
+      }
+
+      console.log(`[${new Date().toISOString()}] Outbound call request: to=${toNumber}`);
+
+      const response = await fetch("https://api.elevenlabs.io/v1/convai/twilio/outbound-call", {
+        method: "POST",
+        headers: {
+          "xi-api-key": ELEVENLABS_API_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          agent_id: ELEVENLABS_AGENT_ID,
+          agent_phone_number_id: ELEVENLABS_PHONE_NUMBER_ID,
+          to_number: toNumber,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        console.error(`[${new Date().toISOString()}] ElevenLabs outbound-call failed:`, JSON.stringify(data));
+        return sendJson(res, 502, { ok: false, error: data.message || "ElevenLabs API error", detail: data });
+      }
+
+      console.log(`[${new Date().toISOString()}] Outbound call initiated: conversation_id=${data.conversation_id} callSid=${data.callSid}`);
+      return sendJson(res, 200, {
+        ok: true,
+        conversation_id: data.conversation_id || "",
+        call_sid: data.callSid || "",
+      });
+
+    } catch (error) {
+      console.error(`[${new Date().toISOString()}] outbound-call error:`, error);
+      return sendJson(res, 500, { ok: false, error: "Failed to initiate outbound call" });
+    }
+  }
+
   // Health check
   if (req.method === "GET" && url.pathname === "/health") {
     return sendJson(res, 200, { status: "ok", timestamp: new Date().toISOString() });
@@ -929,8 +988,12 @@ server.listen(PORT, async () => {
   console.log(`   POST /api/book-appointment  (booking tool)`);
   console.log(`   POST /api/modify-booking    (modify booking tool)`);
   console.log(`   GET  /health               (health check)`);
+  console.log(`   POST /api/outbound-call     (trigger outbound call)`);
   console.log(`\n Configuration:`);
   console.log(`   SQUARE_TOKEN: ${SQUARE_TOKEN ? "set" : "missing"}`);
+  console.log(`   ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY ? "set" : "missing"}`);
+  console.log(`   ELEVENLABS_AGENT_ID: ${ELEVENLABS_AGENT_ID ? "set" : "missing"}`);
+  console.log(`   ELEVENLABS_PHONE_NUMBER_ID: ${ELEVENLABS_PHONE_NUMBER_ID ? "set" : "missing"}`);
   console.log(`   LOCATION_ID: ${LOCATION_ID}`);
   console.log(`\n checkSlot tool (v2):`);
   console.log(`   Input:  { date, time, barber? }`);
