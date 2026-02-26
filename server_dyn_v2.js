@@ -581,6 +581,49 @@ async function ensureDateInCache(date) {
   }
 }
 
+/**
+ * Build the full customer context for a phone number: customer data,
+ * appointments, and availability summary. Used by both the initiation
+ * webhook (inbound) and the outbound call endpoint.
+ */
+async function buildCustomerContext(phoneNumber) {
+  let customerName = "there";
+  let customerPhone = phoneNumber;
+  let customerId = "";
+  let customerStatus = "new";
+  let appointmentsList = "No upcoming appointments.";
+
+  if (phoneNumber && SQUARE_TOKEN) {
+    const customerResult = await searchCustomersByPhone(phoneNumber);
+    if (customerResult.ok && customerResult.customers.length > 0) {
+      const customer = customerResult.customers[0];
+      customerName = customer.name;
+      customerPhone = customer.phone;
+      customerId = customer.id;
+      customerStatus = "returning";
+
+      const bookingsResult = await listCustomerBookings(customerId);
+      if (bookingsResult.ok) {
+        appointmentsList = formatAppointmentsList(bookingsResult.bookings);
+      }
+    }
+  }
+
+  if (!masterAvailabilityCache) {
+    masterAvailabilityCache = await fetchAvailabilityForDays(MASTER_CACHE_DAYS);
+  }
+  const availability = buildAvailabilitySummary();
+
+  return {
+    customerName,
+    customerPhone,
+    customerId,
+    customerStatus,
+    appointmentsList,
+    availability,
+  };
+}
+
 // ============================================================================
 // HTTP Server
 // ============================================================================
@@ -616,65 +659,20 @@ const server = http.createServer(async (req, res) => {
       console.log(`[${new Date().toISOString()}] Initiation webhook - direction: ${isOutbound ? "outbound" : "inbound"}, customer: ${customerPhone}`);
       console.log(`[${new Date().toISOString()}] Request data:`, JSON.stringify(requestData));
 
-      let customerName = "there";
-      let customerId = "";
-      let customerStatus = "new";
-      let appointmentsList = "No upcoming appointments.";
-      let availability = null;
-
-      const availabilityPromise = (async () => {
-        if (!SQUARE_TOKEN) return null;
-
-        if (!masterAvailabilityCache) {
-          console.log(`[${new Date().toISOString()}] Master cache not ready, warming ${MASTER_CACHE_DAYS}-day cache`);
-          masterAvailabilityCache = await fetchAvailabilityForDays(MASTER_CACHE_DAYS);
-        }
-
-        return buildAvailabilitySummary();
-      })().catch((err) => {
-        console.error(`[${new Date().toISOString()}] Failed to build availability summary:`, err.message);
-        return null;
-      });
-
-      if (customerPhone && SQUARE_TOKEN) {
-        console.log(`[${new Date().toISOString()}] Searching Square for phone: ${customerPhone}`);
-        
-        const customerResult = await searchCustomersByPhone(customerPhone);
-        
-        if (customerResult.ok && customerResult.customers.length > 0) {
-          const customer = customerResult.customers[0];
-          customerName = customer.name;
-          customerPhone = customer.phone;
-          customerId = customer.id;
-          customerStatus = "returning";
-          
-          console.log(`[${new Date().toISOString()}] Found customer: ${customerName} (${customerId})`);
-          
-          const bookingsResult = await listCustomerBookings(customerId);
-          if (bookingsResult.ok) {
-            appointmentsList = formatAppointmentsList(bookingsResult.bookings);
-            console.log(`[${new Date().toISOString()}] Found ${bookingsResult.bookings.length} upcoming appointments`);
-          }
-        } else {
-          console.log(`[${new Date().toISOString()}] Customer not found - treating as new`);
-        }
-      } else if (!SQUARE_TOKEN) {
-        console.log(`[${new Date().toISOString()}] WARNING: SQUARE_TOKEN not set, using defaults`);
-      }
-
-      availability = await availabilityPromise;
-      if (availability) {
-        console.log(`[${new Date().toISOString()}] Availability summary:`, JSON.stringify(availability, null, 2));
-      }
+      const ctx = await buildCustomerContext(customerPhone);
+      console.log(`[${new Date().toISOString()}] Customer: ${ctx.customerName} (${ctx.customerId || "new"}), ${ctx.appointmentsList === "No upcoming appointments." ? "no appointments" : "has appointments"}`);
 
       const response = {
         dynamic_variables: {
-          customer_name: customerName,
-          customer_phone: customerPhone,
-          customer_id: customerId,
-          customer_status: customerStatus,
-          appointments_list: appointmentsList,
-          availability: availability ? JSON.stringify(availability, null, 2) : "Availability data unavailable.",
+          customer_name: ctx.customerName,
+          customer_phone: ctx.customerPhone,
+          customer_id: ctx.customerId,
+          customer_status: ctx.customerStatus,
+          call_direction: "inbound",
+          call_purpose: "",
+          call_context: "",
+          appointments_list: ctx.appointmentsList,
+          availability: ctx.availability ? JSON.stringify(ctx.availability, null, 2) : "Availability data unavailable.",
         },
       };
 
@@ -938,7 +936,38 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: "to_number is required" });
       }
 
-      console.log(`[${new Date().toISOString()}] Outbound call request: to=${toNumber}`);
+      const purpose = String(params.purpose || "general").trim().toLowerCase();
+      const context = String(params.context || "").trim();
+
+      console.log(`[${new Date().toISOString()}] Outbound call request: to=${toNumber} purpose=${purpose}`);
+
+      const ctx = await buildCustomerContext(toNumber);
+      console.log(`[${new Date().toISOString()}] Outbound: customer=${ctx.customerName} (${ctx.customerId || "new"})`);
+
+      const greeting = ctx.customerName !== "there" ? ctx.customerName.split(" ")[0] : "there";
+      let firstMessage;
+      switch (purpose) {
+        case "reminder":
+          firstMessage = `Hi ${greeting}, this is District Barbers. I'm calling about your upcoming appointment.`;
+          break;
+        case "promo":
+          firstMessage = `Hi ${greeting}, this is District Barbers. We have a special offer I wanted to share with you.`;
+          break;
+        default:
+          firstMessage = `Hi ${greeting}, this is District Barbers calling.`;
+      }
+
+      const dynamicVars = {
+        customer_name: ctx.customerName,
+        customer_phone: ctx.customerPhone,
+        customer_id: ctx.customerId,
+        customer_status: ctx.customerStatus,
+        call_direction: "outbound",
+        call_purpose: purpose,
+        call_context: context,
+        appointments_list: ctx.appointmentsList,
+        availability: ctx.availability ? JSON.stringify(ctx.availability, null, 2) : "Availability data unavailable.",
+      };
 
       const response = await fetch("https://api.elevenlabs.io/v1/convai/twilio/outbound-call", {
         method: "POST",
@@ -950,6 +979,12 @@ const server = http.createServer(async (req, res) => {
           agent_id: ELEVENLABS_AGENT_ID,
           agent_phone_number_id: ELEVENLABS_PHONE_NUMBER_ID,
           to_number: toNumber,
+          conversation_initiation_client_data: {
+            conversation_config_override: {
+              agent: { first_message: firstMessage },
+            },
+            dynamic_variables: dynamicVars,
+          },
         }),
       });
 
@@ -959,11 +994,12 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 502, { ok: false, error: data.message || "ElevenLabs API error", detail: data });
       }
 
-      console.log(`[${new Date().toISOString()}] Outbound call initiated: conversation_id=${data.conversation_id} callSid=${data.callSid}`);
+      console.log(`[${new Date().toISOString()}] Outbound call initiated: conversation_id=${data.conversation_id} callSid=${data.callSid} purpose=${purpose}`);
       return sendJson(res, 200, {
         ok: true,
         conversation_id: data.conversation_id || "",
         call_sid: data.callSid || "",
+        purpose,
       });
 
     } catch (error) {
