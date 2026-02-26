@@ -24,6 +24,7 @@ const SQUARE_BASE = "https://connect.squareup.com";
 const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY || "";
 const ELEVENLABS_AGENT_ID = process.env.ELEVENLABS_AGENT_ID || "";
 const ELEVENLABS_PHONE_NUMBER_ID = process.env.ELEVENLABS_PHONE_NUMBER_ID || "";
+const TWILIO_PHONE_NUMBER = process.env.TWILIO_PHONE_NUMBER || "+18334021611";
 
 const LOCATION_ID = process.env.LOCATION_ID || "LPMN0EJTYY6ZG";
 const SERVICE_VARIATION_ID = process.env.SERVICE_VARIATION_ID || "5E2UGCJSA5HPYMVIQK4PMLT4";
@@ -607,12 +608,15 @@ const server = http.createServer(async (req, res) => {
       const requestData = JSON.parse(body || "{}");
       
       const callerPhone = requestData.caller_id || requestData.from_number || "";
+      const isOutbound = callerPhone === TWILIO_PHONE_NUMBER;
+      let customerPhone = isOutbound
+        ? (requestData.called_number || "")
+        : callerPhone;
       
-      console.log(`[${new Date().toISOString()}] Initiation webhook - caller: ${callerPhone}`);
+      console.log(`[${new Date().toISOString()}] Initiation webhook - direction: ${isOutbound ? "outbound" : "inbound"}, customer: ${customerPhone}`);
       console.log(`[${new Date().toISOString()}] Request data:`, JSON.stringify(requestData));
 
       let customerName = "there";
-      let customerPhone = callerPhone;
       let customerId = "";
       let customerStatus = "new";
       let appointmentsList = "No upcoming appointments.";
@@ -632,10 +636,10 @@ const server = http.createServer(async (req, res) => {
         return null;
       });
 
-      if (callerPhone && SQUARE_TOKEN) {
-        console.log(`[${new Date().toISOString()}] Searching Square for phone: ${callerPhone}`);
+      if (customerPhone && SQUARE_TOKEN) {
+        console.log(`[${new Date().toISOString()}] Searching Square for phone: ${customerPhone}`);
         
-        const customerResult = await searchCustomersByPhone(callerPhone);
+        const customerResult = await searchCustomersByPhone(customerPhone);
         
         if (customerResult.ok && customerResult.customers.length > 0) {
           const customer = customerResult.customers[0];
